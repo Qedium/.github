@@ -1,0 +1,30 @@
+{
+  "name": "qedium-org-profile",
+  "private": true,
+  "type": "module",
+  "license": "(Apache-2.0 OR MulanPSL-2.0)",
+  "description": "Qedium organization profile and Docs-as-Organization sync control plane.",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "sync": "node scripts/sync-org-profile.ts",
+    "sync:dry": "node scripts/sync-org-profile.ts --dry-run",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.15.0",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.2",
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^5.1.0"
+  }
+}

@@ -4,11 +4,11 @@ Thanks for helping make formal verification free and browser-native. This reposi
 
 ## Where does my contribution belong?
 
-| Topic | Repository |
-| --- | --- |
-| IDE UI, Monaco/LSP frontend, the 27 interactive lessons, challenge arenas, i18n | [Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide/issues) |
-| `wasm32` / experimental `wasm64` runtime, C++/Emscripten build chain, LSP worker, memory, CI | [Qedium/lean4-wasm](https://github.com/Qedium/lean4-wasm/issues) |
-| Organization profile wording, org-level community files, profile sync automation | [Qedium/.github](https://github.com/Qedium/.github/issues) |
+| Topic                                                                                        | Repository                                                             |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| IDE UI, Monaco/LSP frontend, the 27 interactive lessons, challenge arenas, i18n              | [Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide/issues) |
+| `wasm32` / experimental `wasm64` runtime, C++/Emscripten build chain, LSP worker, memory, CI | [Qedium/lean4-wasm](https://github.com/Qedium/lean4-wasm/issues)       |
+| Organization profile wording, org-level community files, profile sync automation             | [Qedium/.github](https://github.com/Qedium/.github/issues)             |
 
 When in doubt, open the issue in the repository that owns the failing code, not in this one.
 
