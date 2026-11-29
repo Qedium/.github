@@ -22,15 +22,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '26'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Static gates
+        run: pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm test
 
       - name: Refresh auto-generated profile blocks
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/sync-org-profile.mjs
+        run: pnpm run sync
 
       - name: Commit and push when content changed
         run: |
