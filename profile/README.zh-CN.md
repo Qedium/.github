@@ -23,6 +23,14 @@ Qedium 致力于打造 100% 浏览器本地运行的 Lean 4 WebAssembly 真编�
 - **下一阶段（Next）**：抽离可复用的无头（Headless）WASM/LSP SDK 供外部教育平台集成，并持续扩展精简版 `Mathlib4` 教学子集。
 - **远期目标（Later）**：面向全球高校、数学竞赛与自学者提供开箱即用的零安装形式化教学沙盒。
 
+<!-- AUTO:START -->
+<!-- 由 scripts/sync-org-profile.mjs 自动生成，请勿修改标记内部内容。 -->
+### 实时动态 · 开放中的社区任务
+
+- 本区块每日从两个仓库同步 `help wanted` 与 `i18n` 任务。
+
+<!-- AUTO:END -->
+
 ## 招募志愿者（Help Wanted）
 
 目前项目由独立开发者发起，个人精力与 AI/CI 算力有限，诚邀志同道合的伙伴一起共建：
