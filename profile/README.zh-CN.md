@@ -1,0 +1,44 @@
+# Qedium
+
+> **[English](https://github.com/Qedium)** | **简体中文**
+
+**通过零安装形式化验证，推动数学平权。**  
+Qedium 致力于打造 100% 浏览器本地运行的 Lean 4 WebAssembly 真编译器、完整 LSP 语言服务与交互式教学平台——无需配置本地环境、无需云端排队，打开网页就能写下由机器严格验证的数学证明。
+
+- 🌐 **在线体验主站**：[criticalthinking.de5.net](https://criticalthinking.de5.net) *（备用站点：[lean-init-ide.pages.dev](https://lean-init-ide.pages.dev)）*
+- ✉️ **赞助、投资与商务合作**：[sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)
+
+## 核心仓库与架构分工
+
+为了减少胶水桥接、降低新人参与门槛，我们将**前端教学应用**与**底层 WASM 运行时**严格拆分为两个独立仓库，通过版本化资产契约对接：
+
+| 仓库 | 核心职责 | 适合哪类协作者 |
+| --- | --- | --- |
+| **[Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide)** | 浏览器原生 Lean 4.36.0 IDE、27 节双语交互课程、四大挑战场、Monaco/LSP 界面与国际化（i18n） | 数学/CS 教师与学生、Lean 爱好者、前端开发者、翻译志愿者 |
+| **[Qedium/lean4-wasm](https://github.com/Qedium/lean4-wasm)** | `leanprover/lean4` 的 WebAssembly 软 Fork（`wasm32` / 实验性 `wasm64`）、编译构建链与分片资产清单 | 系统/编译器工程师、C++/Emscripten、WebAssembly 与 CI/CD 维护者 |
+
+## 路线图（Roadmap）
+
+- **当前阶段（Now）**：彻底解耦前端与运行时资产契约（`Init` 默认挂载 + `Std`/`Batteries` 按需装卸），稳定 `wasm64` 内存回收，启动社区多语言国际化（i18n）。
+- **下一阶段（Next）**：抽离可复用的无头（Headless）WASM/LSP SDK 供外部教育平台集成，并持续扩展精简版 `Mathlib4` 教学子集。
+- **远期目标（Later）**：面向全球高校、数学竞赛与自学者提供开箱即用的零安装形式化教学沙盒。
+
+## 招募志愿者（Help Wanted）
+
+目前项目由独立开发者发起，个人精力与 AI/CI 算力有限，诚邀志同道合的伙伴一起共建：
+
+- 🧪 **教学测试与课程打磨**：在 [lean-init-ide Issues](https://github.com/Qedium/lean-init-ide/issues) 中测试 27 节课程与挑战场，反馈浏览器兼容问题、证明提示体验或贡献新习题。
+- ⚙️ **WASM 底层与 CI/CD 维护**：在 [lean4-wasm Issues](https://github.com/Qedium/lean4-wasm/issues) 中协助优化 `wasm64` 内存管理、Web Worker LSP 性能以及精简构建流水线。
+- 🌍 **多语言国际化（i18n）**：协助校对中英文文案，或将界面与课程翻译成日、法、德、西等更多语言，直接认领 [i18n 主题 Issue](https://github.com/Qedium/lean-init-ide/issues)。
+
+## 赞助、资助与商业合作（两条腿走路）
+
+我们的开源核心永久免费，服务于“数学平权”的初衷；同时为了覆盖 CDN 带宽、CI 算力与全职研发成本，我们欢迎以下形式的资金支持与商业合作：
+
+- **开源赞助 / 科研基金 / 早期投资**：支持零安装形式化验证基础设施与免费数学教育普及。
+- **定制形式化数学教育方案**：面向高校、中学竞赛团队与教育机构，提供私有化/定制版零安装 Lean 教学沙盒、专属交互课纲与作业自动评测面板。
+- **形式化验证与核心遗留系统重构**：承接基于 Lean 4 的关键算法/协议形式化建模验证，以及高复杂度核心业务代码的规范化重构与维护咨询。
+
+如有赞助、投资或项目定制需求，请直接邮件联系：**[sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)**。
+
+*独立性声明：Qedium 是一个独立的开源社区项目，与 Lean FRO 无隶属、背书或赞助关系。“Lean” 是 Lean FRO 的商标，此处仅用于客观描述本软件与 Lean 4 编程语言及定理证明器的兼容性。*
