@@ -29,8 +29,12 @@ We keep the browser application and the WebAssembly compiler runtime strictly se
 
 ### Live Signals · Open Community Work
 
-- This block refreshes daily from both repositories' `help wanted` and `i18n` issues.
+- [lean4-wasm#7 — \[Help Wanted\] Decouple Versioned Runtime Asset Manifest & Streamline CI](https://github.com/Qedium/lean4-wasm/issues/7) · `help wanted`
+- [lean4-wasm#6 — \[Help Wanted\] Stabilize wasm64 Memory Management & Web Worker LSP Performance](https://github.com/Qedium/lean4-wasm/issues/6) · `help wanted`
+- [lean-init-ide#97 — \[i18n\] Community Internationalization: Translate UI & 27 Interactive Lessons](https://github.com/Qedium/lean-init-ide/issues/97) · `help wanted` `i18n`
+- [lean-init-ide#96 — \[Help Wanted\] Lesson Testing & Formal Math Pedagogy Review (Lean Community)](https://github.com/Qedium/lean-init-ide/issues/96) · `help wanted`
 
+_Refreshed automatically from both repositories; issues are the single entry point for contributions._
 <!-- AUTO:END -->
 
 ## Help Wanted — Join Us

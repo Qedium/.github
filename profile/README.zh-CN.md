@@ -28,8 +28,12 @@ Qedium 致力于打造 100% 浏览器本地运行的 Lean 4 WebAssembly 真编�
 
 ### 实时动态 · 开放中的社区任务
 
-- 本区块每日从两个仓库同步 `help wanted` 与 `i18n` 任务。
+- [lean4-wasm#7 — \[Help Wanted\] Decouple Versioned Runtime Asset Manifest & Streamline CI](https://github.com/Qedium/lean4-wasm/issues/7) · `help wanted`
+- [lean4-wasm#6 — \[Help Wanted\] Stabilize wasm64 Memory Management & Web Worker LSP Performance](https://github.com/Qedium/lean4-wasm/issues/6) · `help wanted`
+- [lean-init-ide#97 — \[i18n\] Community Internationalization: Translate UI & 27 Interactive Lessons](https://github.com/Qedium/lean-init-ide/issues/97) · `help wanted` `i18n`
+- [lean-init-ide#96 — \[Help Wanted\] Lesson Testing & Formal Math Pedagogy Review (Lean Community)](https://github.com/Qedium/lean-init-ide/issues/96) · `help wanted`
 
+_本区块由两个仓库的 Issue 自动刷新，Issue 是参与贡献的唯一入口。_
 <!-- AUTO:END -->
 
 ## 招募志愿者（Help Wanted）
