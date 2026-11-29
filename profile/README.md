@@ -1,9 +1,13 @@
 # Qedium
 
-**Math equity through zero-install formal verification.**  
-Browser-native IDE, interactive curriculum, and standalone WebAssembly runtime for Lean 4 — running a real compiler and full LSP locally inside your browser.
+> **English** | **[简体中文（组织主页 · 招募 · 赞助与合作）](https://github.com/Qedium/.github/blob/main/profile/README.zh-CN.md)**
 
-🌐 **Live Demo**: [criticalthinking.de5.net](https://criticalthinking.de5.net) *(Backup: [lean-init-ide.pages.dev](https://lean-init-ide.pages.dev))* · ✉️ **Contact & Sponsorship**: [sumingkai1@outlook.com](mailto:sumingkai1@outlook.com) · [中文说明 / Chinese README](https://github.com/Qedium/lean-init-ide/blob/main/README.zh-CN.md)
+**Math equity through zero-install formal verification.**  
+Browser-native IDE, interactive curriculum, and standalone WebAssembly runtime for Lean 4 — running a real compiler and full LSP locally inside your browser.  
+*让每个人打开浏览器就能零安装运行真正的 Lean 4 编译器与形式化数学证明，推动数学平权。*
+
+- 🌐 **Live Demo**: [criticalthinking.de5.net](https://criticalthinking.de5.net) *(Backup: [lean-init-ide.pages.dev](https://lean-init-ide.pages.dev))*
+- ✉️ **Contact / Sponsorship / Consulting**: [sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)
 
 ## Repositories & Architecture
 
