@@ -52,13 +52,21 @@ const presets = {
 };
 
 export default {
-  // Only Afdian is wired up today. Add 'github' / 'opencollective' / 'kofi' here
-  // together with the matching config block below to enable more channels.
-  providers: ['afdian'],
+  // Afdian (CNY) and Ko-fi (USD) are wired up today. Add 'github' /
+  // 'opencollective' here together with the matching config block below to
+  // enable more channels.
+  providers: ['afdian', 'kofi'],
 
   afdian: {
     // userId / token come from SPONSORKIT_AFDIAN_USER_ID / SPONSORKIT_AFDIAN_TOKEN.
     exchangeRate: CNY_PER_USD,
+  },
+
+  kofi: {
+    // Ko-fi has no pull API, so events are appended to this file by
+    // `scripts/kofi-append.ts` after a managed bridge (Pipedream) forwards the
+    // Ko-fi webhook through `workflow_dispatch`.
+    dataFile: './sponsorkit/kofi-events.json',
   },
 
   // Reserved for future channels — uncomment and fill in credentials to extend.
@@ -71,9 +79,6 @@ export default {
   // },
   // patreon: {
   //   // token: process.env.SPONSORKIT_PATREON_TOKEN,
-  // },
-  // kofi: {
-  //   // verificationToken: process.env.SPONSORKIT_KOFI_VERIFICATION_TOKEN,
   // },
 
   // Emit only the main SVG so the output directory stays clean.

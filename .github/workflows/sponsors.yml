@@ -4,13 +4,18 @@ on:
   schedule:
     - cron: '23 3 * * *'
   workflow_dispatch:
+    inputs:
+      kofi_event:
+        description: 'Optional Ko-fi webhook payload (JSON) forwarded by the Pipedream bridge'
+        required: false
+        default: ''
 
 permissions:
   contents: write
 
 concurrency:
   group: sponsors
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   sponsors:
@@ -19,6 +24,18 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+
+      - name: Record Ko-fi event
+        if: inputs.kofi_event != ''
+        env:
+          KOFI_EVENT: ${{ inputs.kofi_event }}
+          KOFI_VERIFICATION_TOKEN: ${{ secrets.KOFI_VERIFICATION_TOKEN }}
+        run: node scripts/kofi-append.ts
 
       - name: Check Afdian secrets
         id: check
@@ -33,12 +50,6 @@ jobs:
           fi
           echo "configured=true" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Node.js
-        if: steps.check.outputs.configured == 'true'
-        uses: actions/setup-node@v6
-        with:
-          node-version: '26'
-
       - name: Generate sponsor wall
         if: steps.check.outputs.configured == 'true'
         env:
@@ -47,14 +58,13 @@ jobs:
         run: npx --yes sponsorkit@19
 
       - name: Commit and push when the wall changed
-        if: steps.check.outputs.configured == 'true'
         run: |
-          if git diff --quiet -- sponsorkit/sponsors.svg; then
+          if git diff --quiet -- sponsorkit/sponsors.svg sponsorkit/kofi-events.json; then
             echo "No sponsor changes; nothing to commit."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add sponsorkit/sponsors.svg
+          git add sponsorkit/sponsors.svg sponsorkit/kofi-events.json
           git commit -m "chore: refresh sponsor wall [skip ci]"
           git push
