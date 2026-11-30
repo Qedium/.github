@@ -48,10 +48,13 @@ _本区块由两个仓库的 Issue 自动刷新，Issue 是参与贡献的唯一
 
 我们的开源核心永久免费，服务于“数学平权”的初衷；同时为了覆盖 CDN 带宽、CI 算力与全职研发成本，我们欢迎以下形式的资金支持与商业合作：
 
+- **爱发电（Afdian / CNY）**：https://ifdian.net/a/androidpeople
 - **开源赞助 / 科研基金 / 早期投资**：支持零安装形式化验证基础设施与免费数学教育普及。
 - **定制形式化数学教育方案**：面向高校、中学竞赛团队与教育机构，提供私有化/定制版零安装 Lean 教学沙盒、专属交互课纲与作业自动评测面板。
 - **形式化验证与核心遗留系统重构**：承接基于 Lean 4 的关键算法/协议形式化建模验证，以及高复杂度核心业务代码的规范化重构与维护咨询。
 
 如有赞助、投资或项目定制需求，请直接邮件联系：**[sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)**。
+
+[![赞助者墙](https://raw.githubusercontent.com/Qedium/.github/main/sponsorkit/sponsors.svg)](https://ifdian.net/a/androidpeople)
 
 _独立性声明：Qedium 是一个独立的开源社区项目，与 Lean FRO 无隶属、背书或赞助关系。“Lean” 是 Lean FRO 的商标，此处仅用于客观描述本软件与 Lean 4 编程语言及定理证明器的兼容性。_

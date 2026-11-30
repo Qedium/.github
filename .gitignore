@@ -1,2 +1,6 @@
 node_modules/
 coverage/
+
+# Sponsorkit cache (regenerated on every run)
+.cache.json
+.cache.sponsees.json
