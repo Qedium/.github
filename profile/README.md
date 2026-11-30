@@ -49,10 +49,13 @@ We are an independent project with limited personal bandwidth and compute. Volun
 
 Our open-source core remains free to advance math equity. To sustain CDN bandwidth, CI compute, and full-time development, we welcome both sponsorships and commercial collaborations:
 
+- **Afdian (爱发电 / CNY)**: https://ifdian.net/a/androidpeople
 - **Sponsors & Grants**: Support open-source formal verification infrastructure and free math education.
 - **Custom Formal Math Education**: Turnkey zero-install browser sandboxes, custom interactive courseware, and automated grading panels for universities and institutions.
 - **Formal Verification & Legacy Refactoring**: Consulting on Lean 4 formalization, critical logic verification, and legacy codebase refactoring.
 
 Interested in sponsoring, investing, or working with us? Reach out at **[sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)**.
+
+[![Qedium sponsors](https://raw.githubusercontent.com/Qedium/.github/main/sponsorkit/sponsors.svg)](https://ifdian.net/a/androidpeople)
 
 _Disclaimer: Qedium is an independent open-source community project and is not affiliated with, endorsed by, or sponsored by Lean FRO. "Lean" is a trademark of Lean FRO and is used here strictly to describe compatibility with the Lean 4 programming language and proof assistant._
