@@ -6,9 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       kofi_event:
-        description: 'Optional Ko-fi webhook payload (JSON) forwarded by the Pipedream bridge'
+        description: 'Optional raw Ko-fi payload (JSON) for manual testing'
         required: false
         default: ''
+  repository_dispatch:
+    types: [kofi]
 
 permissions:
   contents: write
@@ -30,8 +32,14 @@ jobs:
         with:
           node-version: '26'
 
-      - name: Record Ko-fi event
-        if: inputs.kofi_event != ''
+      - name: Record Ko-fi event (relay)
+        if: github.event_name == 'repository_dispatch'
+        env:
+          KOFI_EVENT: ${{ toJSON(github.event.client_payload.event) }}
+        run: node scripts/kofi-append.ts
+
+      - name: Record Ko-fi event (manual)
+        if: github.event_name == 'workflow_dispatch' && inputs.kofi_event != ''
         env:
           KOFI_EVENT: ${{ inputs.kofi_event }}
           KOFI_VERIFICATION_TOKEN: ${{ secrets.KOFI_VERIFICATION_TOKEN }}

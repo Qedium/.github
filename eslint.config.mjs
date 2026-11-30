@@ -4,7 +4,7 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['node_modules/**', 'coverage/**', 'pnpm-lock.yaml'],
+    ignores: ['node_modules/**', 'coverage/**', 'pnpm-lock.yaml', 'infra/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
