@@ -1,10 +1,12 @@
-import { defineConfig, tierPresets } from 'sponsorkit';
-
 /**
  * SponsorKit configuration for Qedium (https://github.com/Qedium).
  *
  * The wall is refreshed by `.github/workflows/sponsors.yml` and rendered to
  * `sponsorkit/sponsors.svg`, which is embedded in the organization profile.
+ *
+ * This file deliberately does not import from `sponsorkit`: CI runs the CLI via
+ * `npx sponsorkit`, so the package lives in the npx cache instead of the repo's
+ * `node_modules` and would not be resolvable from this config file.
  */
 
 // Afdian settles in CNY while SponsorKit tiers on USD; use one exchange rate for
@@ -12,7 +14,44 @@ import { defineConfig, tierPresets } from 'sponsorkit';
 const CNY_PER_USD = 6.5;
 const cny = (amount: number): number => amount / CNY_PER_USD;
 
-export default defineConfig({
+// Mirrors sponsorkit's `tierPresets` so avatars grow with the monthly amount.
+const presets = {
+  small: {
+    avatar: { size: 35 },
+    boxWidth: 38,
+    boxHeight: 38,
+    container: { sidePadding: 30 },
+  },
+  base: {
+    avatar: { size: 40 },
+    boxWidth: 48,
+    boxHeight: 48,
+    container: { sidePadding: 30 },
+  },
+  medium: {
+    avatar: { size: 50 },
+    boxWidth: 80,
+    boxHeight: 90,
+    container: { sidePadding: 20 },
+    name: { maxLength: 10 },
+  },
+  large: {
+    avatar: { size: 70 },
+    boxWidth: 95,
+    boxHeight: 115,
+    container: { sidePadding: 20 },
+    name: { maxLength: 16 },
+  },
+  xl: {
+    avatar: { size: 90 },
+    boxWidth: 120,
+    boxHeight: 130,
+    container: { sidePadding: 20 },
+    name: { maxLength: 20 },
+  },
+};
+
+export default {
   // Only Afdian is wired up today. Add 'github' / 'opencollective' / 'kofi' here
   // together with the matching config block below to enable more channels.
   providers: ['afdian'],
@@ -50,27 +89,27 @@ export default defineConfig({
     {
       title: '¥150 · Diamond',
       monthlyDollars: cny(150),
-      preset: tierPresets.xl,
+      preset: presets.xl,
     },
     {
       title: '¥50 · Gold',
       monthlyDollars: cny(50),
-      preset: tierPresets.large,
+      preset: presets.large,
     },
     {
       title: '¥15 · Silver',
       monthlyDollars: cny(15),
-      preset: tierPresets.medium,
+      preset: presets.medium,
     },
     {
       title: '¥5 · Bronze',
       monthlyDollars: cny(5),
-      preset: tierPresets.base,
+      preset: presets.base,
     },
     {
       // One-time tips and amounts below ¥5 fall back here.
       title: 'Backers',
-      preset: tierPresets.small,
+      preset: presets.small,
     },
   ],
-});
+};
