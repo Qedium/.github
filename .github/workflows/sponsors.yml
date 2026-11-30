@@ -4,8 +4,11 @@ on:
   schedule:
     - cron: '23 3 * * *'
   workflow_dispatch:
-  repository_dispatch:
-    types: [kofi]
+    inputs:
+      kofi_event:
+        description: 'Optional Ko-fi webhook payload (JSON) forwarded by the Pipedream bridge'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -28,9 +31,10 @@ jobs:
           node-version: '26'
 
       - name: Record Ko-fi event
-        if: github.event_name == 'repository_dispatch'
+        if: inputs.kofi_event != ''
         env:
-          KOFI_EVENT: ${{ toJSON(github.event.client_payload.event) }}
+          KOFI_EVENT: ${{ inputs.kofi_event }}
+          KOFI_VERIFICATION_TOKEN: ${{ secrets.KOFI_VERIFICATION_TOKEN }}
         run: node scripts/kofi-append.ts
 
       - name: Check Afdian secrets

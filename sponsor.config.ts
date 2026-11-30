@@ -64,8 +64,8 @@ export default {
 
   kofi: {
     // Ko-fi has no pull API, so events are appended to this file by
-    // `scripts/kofi-append.ts` after the webhook relay triggers a
-    // `repository_dispatch` (event_type: kofi).
+    // `scripts/kofi-append.ts` after a managed bridge (Pipedream) forwards the
+    // Ko-fi webhook through `workflow_dispatch`.
     dataFile: './sponsorkit/kofi-events.json',
   },
 
