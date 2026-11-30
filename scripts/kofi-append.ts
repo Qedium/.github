@@ -2,16 +2,18 @@
 /**
  * Persist a Ko-fi payment event into `sponsorkit/kofi-events.json`.
  *
- * GitHub Actions cannot receive webhooks, so a managed bridge (Pipedream) takes
- * the Ko-fi webhook and forwards its body to this repository through
- * `workflow_dispatch`. This script validates the Ko-fi verification token,
- * normalises the payload into the shape SponsorKit's Ko-fi provider expects, and
- * appends it with de-duplication by `message_id`.
+ * Two entry points feed this script:
+ * - `repository_dispatch` (event_type: kofi) from `infra/kofi-relay/worker.js`,
+ *   which already validated the Ko-fi token and normalised the payload;
+ * - an optional manual `workflow_dispatch` input carrying a raw Ko-fi payload,
+ *   which is validated here against `KOFI_VERIFICATION_TOKEN`.
+ *
+ * Events are de-duplicated by `message_id`, so retries are safe.
  *
  * Zero dependencies; executed by Node's native TypeScript strip in CI.
  *
  * Usage:
- *   KOFI_EVENT='...' KOFI_VERIFICATION_TOKEN='...' node scripts/kofi-append.ts
+ *   KOFI_EVENT='...' [KOFI_VERIFICATION_TOKEN='...'] node scripts/kofi-append.ts
  */
 
 import { createHash } from 'node:crypto';
@@ -98,8 +100,9 @@ function tryJson(value: string): unknown {
 }
 
 /**
- * Accept the shapes a bridge may forward: the raw Ko-fi object, a `{ data }`
- * form body (object or JSON string), or a form-urlencoded string.
+ * Accept the shapes a bridge may forward: a normalised event, the raw Ko-fi
+ * object, a `{ data }` form body (object or JSON string), or a form-urlencoded
+ * string.
  */
 function unwrap(payload: unknown): unknown {
   if (typeof payload === 'string') {
@@ -163,21 +166,26 @@ export async function appendEvent(
     console.log('[kofi] no Ko-fi payload found; skipping');
     return;
   }
-  const record = payload as KofiWebhookPayload;
 
-  if (!verificationToken) {
-    console.log('[kofi] KOFI_VERIFICATION_TOKEN is not set; skipping');
-    return;
+  let event: StoredKofiEvent;
+  if (isStoredKofiEvent(payload)) {
+    // Already normalised and token-checked by the Worker relay.
+    event = payload;
+  } else {
+    const record = payload as KofiWebhookPayload;
+    if (!verificationToken) {
+      console.log('[kofi] KOFI_VERIFICATION_TOKEN is not set; skipping');
+      return;
+    }
+    if (text(record.verification_token) !== verificationToken) {
+      throw new Error('Ko-fi verification token mismatch');
+    }
+    if (!text(record.message_id) || !Number.isFinite(Date.parse(text(record.timestamp)))) {
+      throw new Error('Ko-fi payload is missing message_id or has an invalid timestamp');
+    }
+    event = normalise(record);
+    if (!isStoredKofiEvent(event)) throw new Error('Ko-fi payload could not be normalised');
   }
-  if (text(record.verification_token) !== verificationToken) {
-    throw new Error('Ko-fi verification token mismatch');
-  }
-  if (!text(record.message_id) || !Number.isFinite(Date.parse(text(record.timestamp)))) {
-    throw new Error('Ko-fi payload is missing message_id or has an invalid timestamp');
-  }
-
-  const event = normalise(record);
-  if (!isStoredKofiEvent(event)) throw new Error('Ko-fi payload could not be normalised');
 
   const store = await readStore();
   if (store.events.some((item) => item.messageId === event.messageId)) {
