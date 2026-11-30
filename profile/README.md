@@ -49,6 +49,7 @@ We are an independent project with limited personal bandwidth and compute. Volun
 
 Our open-source core remains free to advance math equity. To sustain CDN bandwidth, CI compute, and full-time development, we welcome both sponsorships and commercial collaborations:
 
+- **Ko-fi (USD / PayPal)**: https://ko-fi.com/androidpeople
 - **Afdian (爱发电 / CNY)**: https://ifdian.net/a/androidpeople
 - **Sponsors & Grants**: Support open-source formal verification infrastructure and free math education.
 - **Custom Formal Math Education**: Turnkey zero-install browser sandboxes, custom interactive courseware, and automated grading panels for universities and institutions.
