@@ -1,0 +1,52 @@
+# Qedium Project Governance
+
+<h3>English | <a href="#简体中文">简体中文</a></h3>
+
+## Overview
+
+Qedium is an independent, non-commercial open-source initiative dedicated to zero-install, browser-native formal verification for Lean 4 (`Qedium/lean-init-ide`, `Qedium/lean4-wasm`, and `Qedium/.github`). At the current stage, Qedium is **not** a legal entity or commercial organization; it is maintained under a **single-maintainer (BDFL) model** assisted by automated CI/CD gates and AI coding agents.
+
+## Roles & Decision-Making
+
+- **Lead Maintainer (BDFL)**: Holds repository administration, release publishing, Cloudflare/ModelScope deployment credentials, and final merge authority across all Qedium repositories.
+- **Contributors**: Anyone opening issues, improving curriculum pedagogy or i18n, reporting runtime diagnostics, or submitting pull requests.
+- **Automation & AI Agents**: Agents operate on short-lived branches (`agent/*`, `feat/*`, `exp/*`), must pass all deterministic CI gates, and **never** push directly to protected default branches (`main` / `wasm64-v4.36.0`) or self-merge pull requests.
+
+### Evolving Toward Multi-Maintainer Governance
+
+As external contributors become regular maintainers of specific subsystems (for example, `i18n`, curriculum review, or `wasm64` runtime work), subsystem review responsibilities can be delegated via `CODEOWNERS` and repository triage/write permissions while keeping release secrets strictly scoped.
+
+## Change & RFC Process
+
+1. **Routine fixes, docs, and i18n**: Open a pull request against the target repository; merge via **Squash and merge** once required CI checks pass.
+2. **Cross-repository or architectural changes**: Document the decision in `docs/DECISIONS.md` (`lean-init-ide`) or `wasm-foundry/docs/DECISIONS.md` (`lean4-wasm`) before implementation.
+3. **Heavy runtime experiments (`exp/*`)**: Follow the Experiment SOP in `Qedium/lean4-wasm/AGENTS.md` (`workflow_dispatch`-only triggers, no production R2/ModelScope overwrites, archive findings, and delete experiment branches within 7 days).
+
+## Sponsorship, Funding & Non-SLA Disclaimer
+
+- **Voluntary support**: Ko-fi and Afdian sponsorships go strictly toward sustaining CDN bandwidth, CI compute, domain/infrastructure costs, and ongoing open-source maintenance.
+- **No SLA / no warranty**: The public web IDE and WASM assets are provided "as is" under open-source licenses without commercial uptime guarantees unless separately agreed in writing.
+- **Affiliation**: Qedium is an independent community project and is not affiliated with, endorsed by, or sponsored by Lean FRO.
+
+---
+
+<h2 id="简体中文">Qedium 项目治理规范</h2>
+
+## 现阶段定位
+
+Qedium 是一个非商业化的独立开源项目，致力于推进零安装、浏览器原生的 Lean 4 形式化验证（包含 `Qedium/lean-init-ide`、`Qedium/lean4-wasm` 与 `Qedium/.github`）。**现阶段 Qedium 尚未设立法律实体或全职团队**，采用 **单人核心维护（BDFL）+ 自动化机械门禁与 AI Agent 协作** 的轻量治理模式。
+
+## 角色与决策机制
+
+- **核心维护者（BDFL）**：掌握组织仓库管理、版本发布、Cloudflare / 魔搭部署凭据以及所有 PR 的最终合入决策权。
+- **社区贡献者**：通过提交 Issue、课程勘误、多语言翻译（i18n）或 PR 参与共建。
+- **自动化与 AI Agent**：仅可在独立分支（`agent/*`、`feat/*`、`exp/*`）工作，必须通过全部确定性 CI 门禁，**严禁直推受保护默认分支（`main` / `wasm64-v4.36.0`）或擅自合入 PR**。
+
+随着稳定贡献者成长，未来可通过 `CODEOWNERS` 与细粒度仓库权限逐步授权子系统维护者，同时保持发布级 Secrets 的最小化隔离。
+
+## 变更、实验与赞助边界
+
+- **日常合并**：统一走 PR + 必选门禁全绿 + **Squash and merge** + 合并后自动删除分支；不强求额外审批人头数，避免阻塞单人维护节奏。
+- **架构与跨仓变更**：先在对应仓库 `DECISIONS.md` 留下 ADR 记录，跨仓只通过版本化清单契约集成。
+- **实验规范**：重型实验分支（`exp/*`）仅允许通过 `workflow_dispatch` 手动触发，禁止覆盖生产资产，完结后 7 天内归档并删分支。
+- **赞助与免责声明**：Ko-fi / 爱发电赞助仅用于 CDN 流量、CI 算力、域名等开源基础设施维护；开源站点与运行时按“现状”提供，不附带商业 SLA 承诺；Qedium 与 Lean FRO 无隶属或官方赞助关系。
