@@ -33,17 +33,23 @@ export default {
 
     const missing = REQUIRED_ENV_KEYS.filter((key) => !text(env?.[key]));
     if (missing.length > 0) {
+      console.error('[kofi-relay] 500 missing env:', missing.join(', '));
       return json({ error: `Relay misconfigured: missing ${missing.join(', ')}` }, 500);
     }
 
     const payload = parsePayload(await request.text());
     if (!payload) {
+      console.warn(
+        '[kofi-relay] 400 invalid payload, content-type:',
+        request.headers.get('content-type') || 'none',
+      );
       return json({ error: 'Missing or invalid `data` payload' }, 400);
     }
 
     const actualToken = text(payload.verification_token);
     const expectedToken = text(env.KOFI_VERIFICATION_TOKEN);
     if (!actualToken || !(await tokensEqual(actualToken, expectedToken))) {
+      console.warn('[kofi-relay] 401 verification token mismatch');
       return json({ error: 'Invalid Ko-fi verification token' }, 401);
     }
 
@@ -53,6 +59,7 @@ export default {
       typeof payload.timestamp !== 'string' ||
       !Number.isFinite(Date.parse(payload.timestamp))
     ) {
+      console.warn('[kofi-relay] 400 missing message_id or invalid timestamp');
       return json({ error: 'Invalid payload: missing message_id or timestamp' }, 400);
     }
 
@@ -73,12 +80,16 @@ export default {
     });
 
     if (!response.ok) {
-      return json(
-        { error: `GitHub dispatch failed (${response.status})`, detail: await response.text() },
-        502,
+      const detail = await response.text();
+      console.error(
+        '[kofi-relay] 502 GitHub dispatch failed:',
+        response.status,
+        detail.slice(0, 300),
       );
+      return json({ error: `GitHub dispatch failed (${response.status})`, detail }, 502);
     }
 
+    console.log('[kofi-relay] 200 dispatched messageId:', event.messageId);
     return json({ ok: true, messageId: event.messageId });
   },
 };

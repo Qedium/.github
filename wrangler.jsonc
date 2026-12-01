@@ -3,6 +3,16 @@
   "name": "qedium-kofi-relay",
   "main": "infra/kofi-relay/worker.js",
   "compatibility_date": "2026-12-01",
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+  },
+  "routes": [
+    {
+      "pattern": "kofi-relay.sumingkai.de5.net",
+      "custom_domain": true,
+    },
+  ],
   // Public, non-secret bindings. Secrets (KOFI_VERIFICATION_TOKEN, GITHUB_TOKEN)
   // live in the Cloudflare dashboard under Settings → Variables and Secrets.
   "vars": {
