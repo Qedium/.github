@@ -1,18 +1,4 @@
 {
   "version": 1,
-  "events": [
-    {
-      "amount": 3,
-      "currency": "USD",
-      "fromName": "Jo Example",
-      "isFirstSubscriptionPayment": false,
-      "isPublic": true,
-      "isSubscriptionPayment": false,
-      "messageId": "f1b4c32b-5fb6-4856-afc4-1957e2a0702e",
-      "sponsorKey": "36efd87743a998aa43eaaeaa090e707334fe3ca3979e76266aee42b83ca61782",
-      "timestamp": "2026-12-01T07:39:55.000Z",
-      "transactionId": "00000000-1111-2222-3333-444444444444",
-      "type": "Donation"
-    }
-  ]
+  "events": []
 }
