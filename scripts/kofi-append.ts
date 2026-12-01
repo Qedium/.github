@@ -16,9 +16,12 @@
  *   KOFI_EVENT='...' [KOFI_VERIFICATION_TOKEN='...'] node scripts/kofi-append.ts
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { mkdir } from 'node:fs/promises';
 import process from 'node:process';
+import { pathToFileURL } from 'node:url';
 
 export interface StoredKofiEvent {
   messageId: string;
@@ -56,7 +59,7 @@ interface KofiWebhookPayload {
   email?: unknown;
 }
 
-const DATA_FILE = new URL('../sponsorkit/kofi-events.json', import.meta.url);
+const DEFAULT_DATA_FILE = new URL('../sponsorkit/kofi-events.json', import.meta.url);
 
 export function isStoredKofiEvent(value: unknown): value is StoredKofiEvent {
   if (!value || typeof value !== 'object') return false;
@@ -76,9 +79,11 @@ export function isStoredKofiEvent(value: unknown): value is StoredKofiEvent {
   );
 }
 
-export async function readStore(): Promise<KofiEventStore> {
+export async function readStore(
+  dataFile: URL | string = DEFAULT_DATA_FILE,
+): Promise<KofiEventStore> {
   try {
-    const parsed = JSON.parse(await readFile(DATA_FILE, 'utf8')) as Partial<KofiEventStore>;
+    const parsed = JSON.parse(await readFile(dataFile, 'utf8')) as Partial<KofiEventStore>;
     if (parsed.version !== 1 || !Array.isArray(parsed.events)) {
       throw new Error('sponsorkit/kofi-events.json has an unexpected shape');
     }
@@ -128,6 +133,25 @@ function toBoolean(value: unknown): boolean {
   return value === true || value === 'true';
 }
 
+function parseAmount(value: unknown): number {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : 0;
+  }
+  const parsed = Number.parseFloat(text(value) || '0');
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function sha256Hex(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function tokensEqual(actual: string, expected: string): boolean {
+  return timingSafeEqual(
+    Buffer.from(sha256Hex(actual), 'utf8'),
+    Buffer.from(sha256Hex(expected), 'utf8'),
+  );
+}
+
 function normalise(raw: KofiWebhookPayload): StoredKofiEvent {
   const type = text(raw.type) || 'Tip';
   const isPublic = toBoolean(raw.is_public);
@@ -136,14 +160,12 @@ function normalise(raw: KofiWebhookPayload): StoredKofiEvent {
   const identity = email ? `email:${email}` : `event:${messageId}`;
   return {
     messageId,
-    sponsorKey: createHash('sha256')
-      .update(`${isPublic ? 'public' : 'private'}:${identity}`)
-      .digest('hex'),
+    sponsorKey: sha256Hex(`${isPublic ? 'public' : 'private'}:${identity}`),
     timestamp: new Date(text(raw.timestamp)).toISOString(),
     type,
     isPublic,
     fromName: isPublic ? text(raw.from_name) || 'Anonymous' : 'Private Sponsor',
-    amount: Number.parseFloat(text(raw.amount) || '0') || 0,
+    amount: parseAmount(raw.amount),
     currency: text(raw.currency).toUpperCase() || 'USD',
     isSubscriptionPayment: toBoolean(raw.is_subscription_payment) || type === 'Subscription',
     isFirstSubscriptionPayment: toBoolean(raw.is_first_subscription_payment),
@@ -155,16 +177,16 @@ function normalise(raw: KofiWebhookPayload): StoredKofiEvent {
 export async function appendEvent(
   rawEnv: string | undefined,
   verificationToken: string | undefined,
+  dataFile: URL | string = DEFAULT_DATA_FILE,
 ): Promise<void> {
-  if (!rawEnv) {
+  if (!rawEnv || !rawEnv.trim()) {
     console.log('[kofi] no event payload; skipping');
     return;
   }
 
   const payload = unwrap(rawEnv);
   if (!payload || typeof payload !== 'object') {
-    console.log('[kofi] no Ko-fi payload found; skipping');
-    return;
+    throw new Error('Ko-fi event payload could not be parsed as JSON or form data');
   }
 
   let event: StoredKofiEvent;
@@ -173,11 +195,12 @@ export async function appendEvent(
     event = payload;
   } else {
     const record = payload as KofiWebhookPayload;
-    if (!verificationToken) {
-      console.log('[kofi] KOFI_VERIFICATION_TOKEN is not set; skipping');
-      return;
+    const expectedToken = verificationToken?.trim();
+    if (!expectedToken) {
+      throw new Error('KOFI_VERIFICATION_TOKEN is required to verify raw Ko-fi payloads');
     }
-    if (text(record.verification_token) !== verificationToken) {
+    const actualToken = text(record.verification_token);
+    if (!actualToken || !tokensEqual(actualToken, expectedToken)) {
       throw new Error('Ko-fi verification token mismatch');
     }
     if (!text(record.message_id) || !Number.isFinite(Date.parse(text(record.timestamp)))) {
@@ -187,7 +210,7 @@ export async function appendEvent(
     if (!isStoredKofiEvent(event)) throw new Error('Ko-fi payload could not be normalised');
   }
 
-  const store = await readStore();
+  const store = await readStore(dataFile);
   if (store.events.some((item) => item.messageId === event.messageId)) {
     console.log(`[kofi] duplicate event ${event.messageId}; skipping`);
     return;
@@ -195,11 +218,19 @@ export async function appendEvent(
 
   store.events.push(event);
   store.events.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
-  await writeFile(DATA_FILE, `${JSON.stringify(store, null, 2)}\n`, 'utf8');
+  if (typeof dataFile === 'string') {
+    await mkdir(dirname(dataFile), { recursive: true });
+  }
+  await writeFile(dataFile, `${JSON.stringify(store, null, 2)}\n`, 'utf8');
   console.log(`[kofi] stored event ${event.messageId}`);
 }
 
-appendEvent(process.env.KOFI_EVENT, process.env.KOFI_VERIFICATION_TOKEN).catch((error: unknown) => {
-  console.error(`[kofi] failed: ${error instanceof Error ? error.message : String(error)}`);
-  process.exitCode = 1;
-});
+const entry = process.argv[1];
+if (entry && import.meta.url === pathToFileURL(entry).href) {
+  appendEvent(process.env.KOFI_EVENT, process.env.KOFI_VERIFICATION_TOKEN).catch(
+    (error: unknown) => {
+      console.error(`[kofi] failed: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    },
+  );
+}

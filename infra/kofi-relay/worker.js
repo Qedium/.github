@@ -15,6 +15,13 @@
  *   GITHUB_REPO              .github
  */
 
+const REQUIRED_ENV_KEYS = [
+  'KOFI_VERIFICATION_TOKEN',
+  'GITHUB_TOKEN',
+  'GITHUB_OWNER',
+  'GITHUB_REPO',
+];
+
 export default {
   async fetch(request, env) {
     if (request.method === 'GET') {
@@ -24,21 +31,25 @@ export default {
       return json({ error: 'Method not allowed' }, 405);
     }
 
+    const missing = REQUIRED_ENV_KEYS.filter((key) => !text(env?.[key]));
+    if (missing.length > 0) {
+      return json({ error: `Relay misconfigured: missing ${missing.join(', ')}` }, 500);
+    }
+
     const payload = parsePayload(await request.text());
     if (!payload) {
       return json({ error: 'Missing or invalid `data` payload' }, 400);
     }
 
-    if (
-      !env.KOFI_VERIFICATION_TOKEN ||
-      payload.verification_token !== env.KOFI_VERIFICATION_TOKEN
-    ) {
+    const actualToken = text(payload.verification_token);
+    const expectedToken = text(env.KOFI_VERIFICATION_TOKEN);
+    if (!actualToken || !(await tokensEqual(actualToken, expectedToken))) {
       return json({ error: 'Invalid Ko-fi verification token' }, 401);
     }
 
     if (
       typeof payload.message_id !== 'string' ||
-      !payload.message_id ||
+      !payload.message_id.trim() ||
       typeof payload.timestamp !== 'string' ||
       !Number.isFinite(Date.parse(payload.timestamp))
     ) {
@@ -46,21 +57,20 @@ export default {
     }
 
     const event = await toStoredEvent(payload);
+    const owner = text(env.GITHUB_OWNER);
+    const repo = text(env.GITHUB_REPO);
 
-    const response = await fetch(
-      `https://api.github.com/repos/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/dispatches`,
-      {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${env.GITHUB_TOKEN}`,
-          accept: 'application/vnd.github+json',
-          'content-type': 'application/json',
-          'user-agent': 'qedium-kofi-relay',
-          'x-github-api-version': '2022-11-28',
-        },
-        body: JSON.stringify({ event_type: 'kofi', client_payload: { event } }),
+    const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/dispatches`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${text(env.GITHUB_TOKEN)}`,
+        accept: 'application/vnd.github+json',
+        'content-type': 'application/json',
+        'user-agent': 'qedium-kofi-relay',
+        'x-github-api-version': '2022-11-28',
       },
-    );
+      body: JSON.stringify({ event_type: 'kofi', client_payload: { event } }),
+    });
 
     if (!response.ok) {
       return json(
@@ -73,11 +83,12 @@ export default {
   },
 };
 
-function parsePayload(rawBody) {
+export function parsePayload(rawBody) {
   const data = new URLSearchParams(rawBody).get('data');
   if (data) {
     try {
-      return JSON.parse(data);
+      const parsed = JSON.parse(data);
+      return parsed && typeof parsed === 'object' ? parsed : null;
     } catch {
       return null;
     }
@@ -98,27 +109,46 @@ function toBoolean(value) {
   return value === true || value === 'true';
 }
 
+function parseAmount(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : 0;
+  }
+  const parsed = Number.parseFloat(text(value) || '0');
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 async function sha256(value) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function toStoredEvent(payload) {
+async function tokensEqual(actual, expected) {
+  const [a, b] = await Promise.all([sha256(actual), sha256(expected)]);
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export async function toStoredEvent(payload) {
   const isPublic = toBoolean(payload.is_public);
   const fromName = isPublic ? text(payload.from_name) || 'Anonymous' : 'Private Sponsor';
   const email = text(payload.email).toLowerCase();
-  const identity = email ? `email:${email}` : `event:${payload.message_id}`;
+  const messageId = text(payload.message_id);
+  const identity = email ? `email:${email}` : `event:${messageId}`;
+  const type = text(payload.type) || 'Tip';
   return {
-    messageId: payload.message_id,
+    messageId,
     sponsorKey: await sha256(`${isPublic ? 'public' : 'private'}:${identity}`),
-    timestamp: new Date(payload.timestamp).toISOString(),
-    type: text(payload.type) || 'Tip',
+    timestamp: new Date(text(payload.timestamp)).toISOString(),
+    type,
     isPublic,
     fromName,
-    amount: Number.parseFloat(payload.amount || '0') || 0,
+    amount: parseAmount(payload.amount),
     currency: text(payload.currency).toUpperCase() || 'USD',
-    isSubscriptionPayment:
-      toBoolean(payload.is_subscription_payment) || payload.type === 'Subscription',
+    isSubscriptionPayment: toBoolean(payload.is_subscription_payment) || type === 'Subscription',
     isFirstSubscriptionPayment: toBoolean(payload.is_first_subscription_payment),
     tierName: text(payload.tier_name) || undefined,
     transactionId: text(payload.kofi_transaction_id) || undefined,
