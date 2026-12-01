@@ -5,14 +5,37 @@
  * `sponsorkit/sponsors.svg`, which is embedded in the organization profile.
  *
  * This file deliberately does not import from `sponsorkit`: CI runs the CLI via
- * `npx sponsorkit`, so the package lives in the npx cache instead of the repo's
+ * `pnpm dlx sponsorkit@19`, so the package lives outside the repo's
  * `node_modules` and would not be resolvable from this config file.
  */
+
+import { existsSync, readFileSync } from 'node:fs';
+import process from 'node:process';
 
 // Afdian settles in CNY while SponsorKit tiers on USD; use one exchange rate for
 // both the provider and the tier thresholds so they line up exactly.
 const CNY_PER_USD = 6.5;
 const cny = (amount: number): number => amount / CNY_PER_USD;
+
+const KOFI_DATA_FILE = './sponsorkit/kofi-events.json';
+
+function hasKofiEvents(): boolean {
+  try {
+    if (!existsSync(KOFI_DATA_FILE)) return false;
+    const parsed = JSON.parse(readFileSync(KOFI_DATA_FILE, 'utf8')) as { events?: unknown[] };
+    return Array.isArray(parsed.events) && parsed.events.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+const activeProviders: string[] = [];
+if (process.env.SPONSORKIT_AFDIAN_USER_ID?.trim() && process.env.SPONSORKIT_AFDIAN_TOKEN?.trim()) {
+  activeProviders.push('afdian');
+}
+if (hasKofiEvents()) {
+  activeProviders.push('kofi');
+}
 
 // Mirrors sponsorkit's `tierPresets` so avatars grow with the monthly amount.
 const presets = {
@@ -52,10 +75,9 @@ const presets = {
 };
 
 export default {
-  // Afdian (CNY) and Ko-fi (USD) are wired up today. Add 'github' /
-  // 'opencollective' here together with the matching config block below to
-  // enable more channels.
-  providers: ['afdian', 'kofi'],
+  // Enable Afdian when credentials are set and Ko-fi once recorded events exist
+  // (avoids an unnecessary currency-rate fetch when kofi-events.json is empty).
+  providers: activeProviders.length > 0 ? activeProviders : ['afdian'],
 
   afdian: {
     // userId / token come from SPONSORKIT_AFDIAN_USER_ID / SPONSORKIT_AFDIAN_TOKEN.
@@ -64,9 +86,9 @@ export default {
 
   kofi: {
     // Ko-fi has no pull API, so events are appended to this file by
-    // `scripts/kofi-append.ts` after a managed bridge (Pipedream) forwards the
-    // Ko-fi webhook through `workflow_dispatch`.
-    dataFile: './sponsorkit/kofi-events.json',
+    // `scripts/kofi-append.ts` via `infra/kofi-relay/worker.js`
+    // (`repository_dispatch: kofi`) or manual `workflow_dispatch`.
+    dataFile: KOFI_DATA_FILE,
   },
 
   // Reserved for future channels — uncomment and fill in credentials to extend.

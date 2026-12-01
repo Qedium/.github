@@ -57,6 +57,6 @@ Our open-source core remains free to advance math equity. To sustain CDN bandwid
 
 Interested in sponsoring, investing, or working with us? Reach out at **[sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)**.
 
-[![Qedium sponsors](https://raw.githubusercontent.com/Qedium/.github/main/sponsorkit/sponsors.svg)](https://ifdian.net/a/androidpeople)
+[![Qedium sponsors](https://raw.githubusercontent.com/Qedium/.github/main/sponsorkit/sponsors.svg)](https://ko-fi.com/androidpeople)
 
 _Disclaimer: Qedium is an independent open-source community project and is not affiliated with, endorsed by, or sponsored by Lean FRO. "Lean" is a trademark of Lean FRO and is used here strictly to describe compatibility with the Lean 4 programming language and proof assistant._
