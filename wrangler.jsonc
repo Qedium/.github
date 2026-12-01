@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "qedium-kofi-relay",
   "main": "infra/kofi-relay/worker.js",
-  "compatibility_date": "2026-11-30",
+  "compatibility_date": "2026-12-01",
   // Public, non-secret bindings. Secrets (KOFI_VERIFICATION_TOKEN, GITHUB_TOKEN)
   // live in the Cloudflare dashboard under Settings → Variables and Secrets.
   "vars": {
