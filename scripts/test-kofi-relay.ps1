@@ -47,7 +47,8 @@ function Read-Token {
 
 function Normalize-Url {
   param([string]$Value)
-  $Value = $Value.Trim().TrimEnd('/')
+  $trimChars = [char[]]@('`', '"', "'", '<', '>', ' ')
+  $Value = $Value.Trim().Trim($trimChars).TrimEnd('/')
   if ($Value -notmatch '^https?://') { $Value = 'https://' + $Value }
   return $Value
 }
@@ -68,6 +69,10 @@ function Invoke-Round {
       Write-Step 'GET / 健康检查' WARN ("HTTP 200，但返回内容不像 Worker：" + $body)
     } else {
       Write-Step 'GET / 健康检查' FAIL ("HTTP " + $res.StatusCode + "  " + $body)
+      if ($body -match '1101') {
+        Write-Host '  1101 = Worker 运行时抛异常：线上代码可能为空、被截断或部署了错误版本。' -ForegroundColor Yellow
+        Write-Host '  排查：另开一个窗口运行 npx wrangler@latest tail qedium-kofi-relay --format pretty，再访问该 URL 看堆栈。' -ForegroundColor Yellow
+      }
     }
   } catch {
     Write-Step 'GET / 健康检查' FAIL $_.Exception.Message
