@@ -11,6 +11,7 @@ Qedium is an independent, non-commercial open-source initiative dedicated to zer
 - **Lead Maintainer (BDFL)**: Holds repository administration, release publishing, Cloudflare/ModelScope deployment credentials, and final merge authority across all Qedium repositories.
 - **Contributors**: Anyone opening issues, improving curriculum pedagogy or i18n, reporting runtime diagnostics, or submitting pull requests.
 - **Automation & AI Agents**: Agents operate on short-lived branches (`agent/*`, `feat/*`, `exp/*`), must pass all deterministic CI gates, and **never** push directly to protected default branches (`main` / `wasm64-v4.36.0`) or self-merge pull requests.
+  - **Allowlisted machine-sync exception (`Qedium/.github` only)**: Only the scheduled `github-actions[bot]` workflows `org-sync.yml` (updating `AUTO` blocks in `profile/README*.md`) and `sponsors.yml` (updating `sponsorkit/*`) are permitted to commit directly to `Qedium/.github`'s `main` branch. All code, workflow, and governance changes still require pull requests.
 
 ### Evolving Toward Multi-Maintainer Governance
 
@@ -41,6 +42,7 @@ Qedium 是一个非商业化的独立开源项目，致力于推进零安装、�
 - **核心维护者（BDFL）**：掌握组织仓库管理、版本发布、Cloudflare / 魔搭部署凭据以及所有 PR 的最终合入决策权。
 - **社区贡献者**：通过提交 Issue、课程勘误、多语言翻译（i18n）或 PR 参与共建。
 - **自动化与 AI Agent**：仅可在独立分支（`agent/*`、`feat/*`、`exp/*`）工作，必须通过全部确定性 CI 门禁，**严禁直推受保护默认分支（`main` / `wasm64-v4.36.0`）或擅自合入 PR**。
+  - **机器定时同步白名单例外（仅限 `Qedium/.github`）**：仅允许 `github-actions[bot]` 通过定时工作流 `org-sync.yml`（仅更新 `profile/README*.md` 的 `AUTO` 托管区块）与 `sponsors.yml`（仅更新 `sponsorkit/*`）直接向 `Qedium/.github` 的 `main` 提交；任何代码、工作流或治理文档修改仍必须走 PR。
 
 随着稳定贡献者成长，未来可通过 `CODEOWNERS` 与细粒度仓库权限逐步授权子系统维护者，同时保持发布级 Secrets 的最小化隔离。
 
