@@ -26,23 +26,30 @@ Qedium 致力于打造 100% 浏览器本地运行的 Lean 4 WebAssembly 真编�
 <!-- AUTO:START -->
 <!-- 由 scripts/sync-org-profile.ts 自动生成，请勿修改标记内部内容。 -->
 
-### 实时动态 · 开放中的社区任务
+### 实时动态 · 开放中的社区协作
 
-- [lean-init-ide#96 — \[Help Wanted\] Lesson Testing & Formal Math Pedagogy Review (Lean Community)](https://github.com/Qedium/lean-init-ide/issues/96) · `help wanted`
-- [lean4-wasm#7 — \[Help Wanted\] Decouple Versioned Runtime Asset Manifest & Streamline CI](https://github.com/Qedium/lean4-wasm/issues/7) · `help wanted`
+#### 开放中的社区讨论（Discussions）
+
+- [lean-init-ide#75 — Proof Arcade 题库共创 / 社区挑战征集 · Community Challenges](https://github.com/Qedium/lean-init-ide/discussions/75) · `Ideas`
+- [lean-init-ide#74 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/Qedium/lean-init-ide/discussions/74) · `Announcements`
+- [lean-init-ide#155 — \[Feedback\] Lesson Testing & Formal Math Pedagogy Review / 课程体检与教学法反馈](https://github.com/Qedium/lean-init-ide/discussions/155) · `General`
+- [lean-init-ide#154 — \[i18n\] Community Internationalization: Translate UI, Lessons & Games / 社区多语言翻译征集](https://github.com/Qedium/lean-init-ide/discussions/154) · `General`
+
+#### 开放中的工程悬赏（Help Wanted Issues）
+
 - [lean4-wasm#6 — \[Help Wanted\] Stabilize wasm64 Memory Management & Web Worker LSP Performance](https://github.com/Qedium/lean4-wasm/issues/6) · `help wanted`
-- [lean-init-ide#97 — \[i18n\] Community Internationalization: Translate UI & 27 Interactive Lessons](https://github.com/Qedium/lean-init-ide/issues/97) · `help wanted` `i18n`
 
-_本区块由两个仓库的 Issue 自动刷新，Issue 是参与贡献的唯一入口。_
+_本区块由两仓 Discussions 与 Issues 自动刷新；问答、提案、翻译认领与教学反馈请走 Discussions，可由 PR 关闭的工程任务与缺陷走 Issues。_
 <!-- AUTO:END -->
 
 ## 招募志愿者（Help Wanted）
 
 目前项目由独立开发者发起，个人精力与 AI/CI 算力有限，诚邀志同道合的伙伴一起共建：
 
-- 🧪 **教学测试与课程打磨**：在 [lean-init-ide Issues](https://github.com/Qedium/lean-init-ide/issues) 中测试 27 节课程与挑战场，反馈浏览器兼容问题、证明提示体验或贡献新习题。
+- 🧪 **教学测试与课程打磨**：在 [Discussion #155](https://github.com/Qedium/lean-init-ide/discussions/155) 中认领 27 节课程、NNG4 与挑战场的体验体检与教学法反馈（明确可复现的页面或代码缺陷请提在 [lean-init-ide Issues](https://github.com/Qedium/lean-init-ide/issues)）。
 - ⚙️ **WASM 底层与 CI/CD 维护**：在 [lean4-wasm Issues](https://github.com/Qedium/lean4-wasm/issues) 中协助优化 `wasm64` 内存管理、Web Worker LSP 性能以及精简构建流水线。
-- 🌍 **多语言国际化（i18n）**：协助校对中英文文案，或将界面与课程翻译成日、法、德、西等更多语言，直接认领 [i18n 主题 Issue](https://github.com/Qedium/lean-init-ide/issues)。
+- 🌍 **多语言国际化（i18n）**：协助校对中英文文案，或将界面、27 节课程与证明游戏翻译成日、法、德、西等更多语言，直接前往 [Discussion #154](https://github.com/Qedium/lean-init-ide/discussions/154) 认领。
+- 🗺️ **公开路线图与题库共创**：在 [Discussion #74](https://github.com/Qedium/lean-init-ide/discussions/74) 查看排期与可认领任务，在 [Discussion #75](https://github.com/Qedium/lean-init-ide/discussions/75) 投稿 Proof Arcade 挑战题。
 
 ## 赞助、资助与商业合作（两条腿走路）
 

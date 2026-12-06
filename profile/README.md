@@ -29,21 +29,28 @@ We keep the browser application and the WebAssembly compiler runtime strictly se
 
 ### Live Signals · Open Community Work
 
-- [lean-init-ide#96 — \[Help Wanted\] Lesson Testing & Formal Math Pedagogy Review (Lean Community)](https://github.com/Qedium/lean-init-ide/issues/96) · `help wanted`
-- [lean4-wasm#7 — \[Help Wanted\] Decouple Versioned Runtime Asset Manifest & Streamline CI](https://github.com/Qedium/lean4-wasm/issues/7) · `help wanted`
-- [lean4-wasm#6 — \[Help Wanted\] Stabilize wasm64 Memory Management & Web Worker LSP Performance](https://github.com/Qedium/lean4-wasm/issues/6) · `help wanted`
-- [lean-init-ide#97 — \[i18n\] Community Internationalization: Translate UI & 27 Interactive Lessons](https://github.com/Qedium/lean-init-ide/issues/97) · `help wanted` `i18n`
+#### Community Discussions
 
-_Refreshed automatically from both repositories; issues are the single entry point for contributions._
+- [lean-init-ide#75 — Proof Arcade 题库共创 / 社区挑战征集 · Community Challenges](https://github.com/Qedium/lean-init-ide/discussions/75) · `Ideas`
+- [lean-init-ide#74 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/Qedium/lean-init-ide/discussions/74) · `Announcements`
+- [lean-init-ide#155 — \[Feedback\] Lesson Testing & Formal Math Pedagogy Review / 课程体检与教学法反馈](https://github.com/Qedium/lean-init-ide/discussions/155) · `General`
+- [lean-init-ide#154 — \[i18n\] Community Internationalization: Translate UI, Lessons & Games / 社区多语言翻译征集](https://github.com/Qedium/lean-init-ide/discussions/154) · `General`
+
+#### Open Help-Wanted Issues
+
+- [lean4-wasm#6 — \[Help Wanted\] Stabilize wasm64 Memory Management & Web Worker LSP Performance](https://github.com/Qedium/lean4-wasm/issues/6) · `help wanted`
+
+_Refreshed automatically from GitHub Discussions & Issues across both repositories; use Discussions for Q&A, ideas, i18n & pedagogy, and Issues for actionable engineering work._
 <!-- AUTO:END -->
 
 ## Help Wanted — Join Us
 
 We are an independent project with limited personal bandwidth and compute. Volunteers are welcome across three tracks:
 
-- 🧪 **Testing & Pedagogy (Lean Community / Zulip)**: Test lessons and challenges, report proof/UX issues, and help refine formal math curricula in [`lean-init-ide`](https://github.com/Qedium/lean-init-ide/issues).
-- ⚙️ **WASM Runtime & Infrastructure (Systems / HN)**: Help maintain the `wasm32`/`wasm64` toolchain, optimize Worker memory & LSP performance, and streamline CI in [`lean4-wasm`](https://github.com/Qedium/lean4-wasm/issues).
-- 🌍 **Internationalization (i18n)**: Help translate the UI and 27 interactive lessons into more languages (English, Chinese, Japanese, French, German, Spanish, etc.) in [`lean-init-ide`](https://github.com/Qedium/lean-init-ide/issues).
+- 🧪 **Testing & Pedagogy (Lean Community / Zulip)**: Test lessons, NNG4 / proof games, and challenges, and share pedagogy feedback in [Discussion #155](https://github.com/Qedium/lean-init-ide/discussions/155) (report reproducible site or lesson bugs in [`lean-init-ide` Issues](https://github.com/Qedium/lean-init-ide/issues)).
+- ⚙️ **WASM Runtime & Infrastructure (Systems / HN)**: Help maintain the `wasm32`/`wasm64` toolchain, optimize Worker memory & LSP performance, and streamline CI in [`lean4-wasm` Issues](https://github.com/Qedium/lean4-wasm/issues).
+- 🌍 **Internationalization (i18n)**: Help review bilingual copy or translate the UI, 27 interactive lessons, and proof games into more languages in [Discussion #154](https://github.com/Qedium/lean-init-ide/discussions/154).
+- 🗺️ **Roadmap & Community Challenges**: Track priorities in [Discussion #74](https://github.com/Qedium/lean-init-ide/discussions/74) and pitch Proof Arcade puzzles in [Discussion #75](https://github.com/Qedium/lean-init-ide/discussions/75).
 
 ## Sponsorship, Grants & Commercial Services
 
