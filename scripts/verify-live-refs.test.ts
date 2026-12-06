@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   evaluateLiveAudit,
   extractGitHubRefs,
+  validateBilingualDiscussionBody,
   type AuditedDocument,
   type LiveDiscussionSummary,
   type LiveRefState,
@@ -64,15 +65,29 @@ describe('evaluateLiveAudit', () => {
       number: 74,
       title: 'Roadmap',
       closed: false,
-      body: 'https://github.com/Qedium/lean-init-ide',
+      body: [
+        'Welcome to the public roadmap for Qedium/lean-init-ide and Lean 4 WebAssembly.',
+        '',
+        '<details>',
+        '<summary>简体中文</summary>',
+        '',
+        '欢迎关注 Qedium/lean-init-ide 的公开路线图与待办看板！',
+        '</details>',
+      ].join('\n'),
+    },
+    {
+      number: 999,
+      title: 'Random external Q&A question',
+      closed: false,
+      body: 'How do I prove Nat.add_comm in browser?',
     },
   ];
 
-  it('passes when all references are open and aligned across docs', () => {
+  it('passes when all references are open and core discussions follow EN-top + ZH-details format', () => {
     expect(evaluateLiveAudit(baseDocs, openStates, cleanDiscussions)).toEqual([]);
   });
 
-  it('flags closed issues, missing discussion coverage, and legacy org mentions in live discussions', () => {
+  it('flags closed issues, missing discussion coverage, legacy org mentions, and non-bilingual core discussions', () => {
     const docs: AuditedDocument[] = [
       ...baseDocs.filter((doc) => doc.id !== 'lean-init-ide:README.md'),
       {
@@ -93,6 +108,13 @@ describe('evaluateLiveAudit', () => {
         closed: false,
         body: 'Old link: https://github.com/lean-online/lean-init-ide',
       },
+      {
+        number: 200,
+        title: 'Pinned announcement without proper bilingual split',
+        closed: false,
+        pinned: true,
+        body: '中文混在顶部的英文公告 Welcome to Lean Init IDE.\n<details><summary>简体中文</summary>太短</details>',
+      },
     ];
 
     const errors = evaluateLiveAudit(docs, states, dirtyDiscussions);
@@ -103,5 +125,32 @@ describe('evaluateLiveAudit', () => {
     expect(errors.some((e) => e.includes('Discussion #74') && e.includes('lean-online'))).toBe(
       true,
     );
+    expect(errors.some((e) => e.includes('Discussion #74') && e.includes('简体中文'))).toBe(true);
+    expect(errors.some((e) => e.includes('Discussion #200') && e.includes('混入了中文字符'))).toBe(
+      true,
+    );
+    expect(errors.some((e) => e.includes('Discussion #200') && e.includes('为空或过短'))).toBe(
+      true,
+    );
+  });
+});
+
+describe('validateBilingualDiscussionBody', () => {
+  it('accepts EN-top + collapsible Simplified Chinese block and rejects missing lead English', () => {
+    const valid = validateBilingualDiscussionBody({
+      number: 154,
+      title: 'i18n',
+      closed: false,
+      body: 'Join our community internationalization effort for Lean Init IDE lessons and proof games.\n\n<details>\n<summary>简体中文</summary>\n\n欢迎参与社区多语言翻译认领与审校工作！\n</details>',
+    });
+    expect(valid).toEqual([]);
+
+    const missingEn = validateBilingualDiscussionBody({
+      number: 154,
+      title: 'i18n',
+      closed: false,
+      body: '<details><summary>简体中文</summary>欢迎参与社区多语言翻译认领与审校工作！</details>',
+    });
+    expect(missingEn.some((e) => e.includes('完整英文正文'))).toBe(true);
   });
 });
