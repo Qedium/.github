@@ -156,12 +156,12 @@ export function verifyOrgControlPlane(rootDir: string): string[] {
       }
     }
 
-    for (const [label, content] of [
-      ['profile/README.md', enContent],
-      ['profile/README.zh-CN.md', zhContent],
+    for (const [label, urls] of [
+      ['profile/README.md', enUrls],
+      ['profile/README.zh-CN.md', zhUrls],
     ] as const) {
       for (const forbidden of FORBIDDEN_CLOSED_REFS) {
-        if (content.includes(forbidden)) {
+        if (urls.has(forbidden)) {
           errors.push(`${label}: 仍引用已关闭或已迁移的历史工单/讨论 ${forbidden}`);
         }
       }
@@ -178,7 +178,7 @@ export function verifyOrgControlPlane(rootDir: string): string[] {
       }
     }
     for (const forbidden of FORBIDDEN_CLOSED_REFS) {
-      if (supportContent.includes(forbidden)) {
+      if (supportUrls.has(forbidden)) {
         errors.push(`SUPPORT.md: 仍引用已关闭或已迁移的历史工单/讨论 ${forbidden}`);
       }
     }
