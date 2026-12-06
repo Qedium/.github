@@ -15,6 +15,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "verify:docs": "node scripts/verify-docs.ts",
     "test": "vitest run"
   },
   "devDependencies": {

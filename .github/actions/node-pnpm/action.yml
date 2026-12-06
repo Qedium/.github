@@ -1,0 +1,52 @@
+name: 'Setup Node + pnpm'
+description: '统一安装 pnpm 与 Node、启用 pnpm 缓存，并按需执行冻结锁文件安装。'
+
+inputs:
+  node-version:
+    description: 'Node.js 版本'
+    required: false
+    default: '24'
+  pnpm-version:
+    description: 'pnpm 版本'
+    required: false
+    default: '12.18.0'
+  cache-dependency-path:
+    description: 'pnpm 缓存键依赖的锁文件路径（相对仓库根，可多行）'
+    required: false
+    default: 'pnpm-lock.yaml'
+  working-directory:
+    description: '执行安装的目录（相对仓库根）'
+    required: false
+    default: '.'
+  install:
+    description: '是否执行 pnpm install --frozen-lockfile'
+    required: false
+    default: 'true'
+  prefer-offline:
+    description: '是否追加 --prefer-offline'
+    required: false
+    default: 'true'
+
+runs:
+  using: 'composite'
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      with:
+        version: ${{ inputs.pnpm-version }}
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: 'pnpm'
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}
+    - name: '安装依赖'
+      if: inputs.install == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PREFER_OFFLINE: ${{ inputs.prefer-offline }}
+      run: |
+        if [ "$PREFER_OFFLINE" = 'true' ]; then
+          pnpm install --frozen-lockfile --prefer-offline
+        else
+          pnpm install --frozen-lockfile
+        fi

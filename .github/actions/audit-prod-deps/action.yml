@@ -1,0 +1,27 @@
+name: 'Audit production dependencies'
+description: '对生产依赖执行 pnpm audit，命中指定等级即失败。'
+
+inputs:
+  working-directory:
+    description: '执行审计的目录（相对仓库根）'
+    required: false
+    default: '.'
+  audit-level:
+    description: '失败阈值（low / moderate / high / critical）'
+    required: false
+    default: 'high'
+  registry:
+    description: '审计用 registry；镜像源不支持 audit 的 POST 时必须指向官方源'
+    required: false
+    default: 'https://registry.npmjs.org'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: '生产依赖漏洞审计'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        AUDIT_LEVEL: ${{ inputs.audit-level }}
+        REGISTRY: ${{ inputs.registry }}
+      run: pnpm audit --prod --audit-level "$AUDIT_LEVEL" --registry="$REGISTRY"

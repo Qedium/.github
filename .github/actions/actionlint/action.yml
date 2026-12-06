@@ -1,0 +1,16 @@
+name: 'Run actionlint'
+description: '用固定摘要的 actionlint 镜像校验 GitHub Actions 工作流语法与语义。'
+
+inputs:
+  working-directory:
+    description: '挂载进容器的目录（相对仓库根）'
+    required: false
+    default: '.'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Actions 工作流静态检查'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
