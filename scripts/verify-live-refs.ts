@@ -7,7 +7,9 @@
  * 1. 文档中引用的每一条 `github.com/Qedium/<repo>/(issues|discussions)/<N>` 链接必须真实存在且处于 OPEN 状态；
  * 2. `lean-init-ide/.github/ISSUE_TEMPLATE/config.yml` 登记的编号 Discussions + 路线图 #74 必须全部 OPEN，
  *    且在主仓双语 README / CONTRIBUTING 以及组织双语主页 `profile/README*.md` 均有对应入口；
- * 3. 线上开放中的 Discussions 正文不得残留旧组织名 `lean-online`。
+ * 3. 线上开放中的 Discussions 正文不得残留旧组织名 `lean-online`；
+ * 4. 所有核心/置顶 Discussions（`#3`/`#74`/`#75`/`#154`/`#155`、所有 `pinnedDiscussions` 与 `config.yml` 登记帖）
+ *    必须遵循国际社区友好的「顶部纯英文正文 + `<details><summary>简体中文</summary>...</details>` 折叠多语种块」规范。
  *
  * Usage:
  *   GITHUB_TOKEN=<token> node scripts/verify-live-refs.ts
@@ -23,6 +25,13 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const ORG = 'Qedium';
 export const LEGACY_ORG_NAME = 'lean-online';
 export const ROADMAP_DISCUSSION_NUMBER = 74;
+export const CORE_BILINGUAL_DISCUSSIONS: ReadonlySet<number> = new Set([3, 74, 75, 154, 155]);
+
+const ZH_DETAILS_RE = /<details>\s*<summary>\s*简体中文\s*<\/summary>([\s\S]*?)<\/details>/i;
+const CJK_RE = /[\u4e00-\u9fff]/;
+const ENGLISH_WORD_RE = /[A-Za-z]{4,}/;
+const MIN_LEAD_LENGTH = 40;
+const MIN_ZH_CHARS = 10;
 
 export type RefKind = 'issues' | 'discussions';
 
@@ -49,6 +58,7 @@ export interface LiveDiscussionSummary {
   readonly title: string;
   readonly closed: boolean;
   readonly body: string;
+  readonly pinned?: boolean;
 }
 
 export interface RemoteDocSpec {
@@ -107,6 +117,38 @@ export function extractGitHubRefs(content: string): GitHubRef[] {
   return [...seen.values()].sort((a, b) => refKey(a).localeCompare(refKey(b)));
 }
 
+export function validateBilingualDiscussionBody(discussion: LiveDiscussionSummary): string[] {
+  const errors: string[] = [];
+  const label = `Discussion #${discussion.number} (${discussion.title})`;
+  const match = ZH_DETAILS_RE.exec(discussion.body);
+
+  if (!match) {
+    errors.push(`${label}: 缺少 <details><summary>简体中文</summary>...</details> 折叠多语种块`);
+    return errors;
+  }
+
+  const firstDetailsIdx = discussion.body.search(/<details>/i);
+  const lead = (firstDetailsIdx >= 0 ? discussion.body.slice(0, firstDetailsIdx) : '').trim();
+  const leadProse = stripCodeFences(lead);
+
+  if (leadProse.length < MIN_LEAD_LENGTH || !ENGLISH_WORD_RE.test(leadProse)) {
+    errors.push(`${label}: 顶部缺少面向国际社区的完整英文正文`);
+  }
+  if (CJK_RE.test(leadProse)) {
+    errors.push(
+      `${label}: <details> 折叠块之前的顶部英文正文混入了中文字符，请将中文统一放入 <details><summary>简体中文</summary> 折叠块`,
+    );
+  }
+
+  const zhInner = match[1] ?? '';
+  const zhChars = zhInner.match(/[\u4e00-\u9fff]/g) ?? [];
+  if (zhChars.length < MIN_ZH_CHARS) {
+    errors.push(`${label}: <details><summary>简体中文</summary> 折叠块内容为空或过短`);
+  }
+
+  return errors;
+}
+
 export function evaluateLiveAudit(
   docs: readonly AuditedDocument[],
   states: ReadonlyMap<string, LiveRefState>,
@@ -114,6 +156,7 @@ export function evaluateLiveAudit(
 ): string[] {
   const errors: string[] = [];
   const docById = new Map(docs.map((doc) => [doc.id, doc]));
+  const bilingualRequired = new Set<number>(CORE_BILINGUAL_DISCUSSIONS);
 
   for (const doc of docs) {
     for (const ref of extractGitHubRefs(doc.content)) {
@@ -134,6 +177,7 @@ export function evaluateLiveAudit(
     for (const ref of extractGitHubRefs(issueConfig.content)) {
       if (ref.repo === 'lean-init-ide' && ref.kind === 'discussions') {
         requiredDiscussions.add(ref.number);
+        bilingualRequired.add(ref.number);
       }
     }
 
@@ -160,6 +204,9 @@ export function evaluateLiveAudit(
       errors.push(
         `Discussion #${discussion.number} (${discussion.title}): 线上正文或标题残留旧组织名 \`${LEGACY_ORG_NAME}\``,
       );
+    }
+    if (discussion.pinned || bilingualRequired.has(discussion.number)) {
+      errors.push(...validateBilingualDiscussionBody(discussion));
     }
   }
 
@@ -208,6 +255,9 @@ interface BatchGraphQlResponse {
             body: string;
           }>;
         };
+        pinnedDiscussions?: {
+          nodes?: Array<{ discussion?: { number?: number } | null }>;
+        };
         [alias: string]: unknown;
       }
     | undefined
@@ -242,7 +292,10 @@ async function queryLiveStates(refs: readonly GitHubRef[]): Promise<{
     const repoAlias = `r${repoIndex++}`;
     const fields: string[] = [];
     if (repo === 'lean-init-ide') {
-      fields.push('discussions(first: 30, states: [OPEN]) { nodes { number title closed body } }');
+      fields.push(
+        'discussions(first: 30, states: [OPEN]) { nodes { number title closed body } }',
+        'pinnedDiscussions(first: 10) { nodes { discussion { number } } }',
+      );
     }
     repoRefs.forEach((ref, idx) => {
       const alias = `f${idx}`;
@@ -274,6 +327,11 @@ async function queryLiveStates(refs: readonly GitHubRef[]): Promise<{
   const liveDiscussions: LiveDiscussionSummary[] = [];
 
   for (const repoNode of Object.values(response.data)) {
+    const pinnedNumbers = new Set<number>(
+      (repoNode?.pinnedDiscussions?.nodes ?? [])
+        .map((node) => node.discussion?.number)
+        .filter((num): num is number => typeof num === 'number'),
+    );
     if (repoNode?.discussions?.nodes) {
       for (const d of repoNode.discussions.nodes) {
         liveDiscussions.push({
@@ -281,6 +339,7 @@ async function queryLiveStates(refs: readonly GitHubRef[]): Promise<{
           title: d.title,
           closed: d.closed,
           body: d.body,
+          pinned: pinnedNumbers.has(d.number),
         });
       }
     }

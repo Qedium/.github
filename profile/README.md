@@ -31,10 +31,10 @@ We keep the browser application and the WebAssembly compiler runtime strictly se
 
 #### Community Discussions
 
-- [lean-init-ide#75 — Proof Arcade 题库共创 / 社区挑战征集 · Community Challenges](https://github.com/Qedium/lean-init-ide/discussions/75) · `Ideas`
-- [lean-init-ide#74 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/Qedium/lean-init-ide/discussions/74) · `Announcements`
 - [lean-init-ide#155 — \[Feedback\] Lesson Testing & Formal Math Pedagogy Review / 课程体检与教学法反馈](https://github.com/Qedium/lean-init-ide/discussions/155) · `General`
 - [lean-init-ide#154 — \[i18n\] Community Internationalization: Translate UI, Lessons & Games / 社区多语言翻译征集](https://github.com/Qedium/lean-init-ide/discussions/154) · `General`
+- [lean-init-ide#75 — Proof Arcade Community Challenges · 题库共创与社区挑战征集](https://github.com/Qedium/lean-init-ide/discussions/75) · `Ideas`
+- [lean-init-ide#74 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/Qedium/lean-init-ide/discussions/74) · `Announcements`
 
 #### Open Help-Wanted Issues
 
