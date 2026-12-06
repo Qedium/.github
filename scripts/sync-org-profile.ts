@@ -5,21 +5,19 @@
  * Zero runtime dependencies; executed directly by Node's native type stripping
  * (`node scripts/sync-org-profile.ts`, Node >= 24, CI runs Node 26).
  *
- * Pulls open `help wanted` / `i18n` issues from the Qedium repositories and
- * refreshes only the regions between `<!-- AUTO:START -->` and
- * `<!-- AUTO:END -->` in profile/README.md and profile/README.zh-CN.md.
+ * Pulls open community Discussions from `Qedium/lean-init-ide` and open
+ * `help wanted` / `i18n` Issues from both Qedium repositories, then refreshes
+ * only the regions between `<!-- AUTO:START -->` and `<!-- AUTO:END -->` in
+ * profile/README.md and profile/README.zh-CN.md.
  * Manual prose outside the markers is never touched, and files are only
  * written when the rendered block actually changes (no empty commits).
- *
- * Release feeds are intentionally not implemented yet: neither repository has
- * published a Release, so the script deliberately ignores them.
  *
  * Usage:
  *   node scripts/sync-org-profile.ts            # fetch and write changed files
  *   node scripts/sync-org-profile.ts --dry-run  # fetch, render, print, never write
  *   node scripts/sync-org-profile.ts --offline  # render deterministic sample data
  * Environment:
- *   GITHUB_TOKEN  optional; anonymous access is enough for a few requests.
+ *   GITHUB_TOKEN  required in live mode for GitHub GraphQL Discussions queries.
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
@@ -31,8 +29,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const ORG = 'Qedium';
 export const REPOS = ['lean-init-ide', 'lean4-wasm'] as const;
+export const DISCUSSION_REPO = 'lean-init-ide' as const;
 export const LABELS = ['help wanted', 'i18n'] as const;
 export const MAX_ITEMS = 6;
+export const MAX_DISCUSSIONS = 6;
+export const EXCLUDED_DISCUSSION_NUMBERS = new Set<number>([3]);
 export const START = '<!-- AUTO:START -->';
 export const END = '<!-- AUTO:END -->';
 export const MAX_TITLE_LENGTH = 110;
@@ -55,6 +56,16 @@ export interface OrgIssue {
   updated_at: string;
 }
 
+export interface OrgDiscussion {
+  repo: typeof DISCUSSION_REPO;
+  number: number;
+  title: string;
+  url: string;
+  category: string;
+  updated_at: string;
+  pinned?: boolean;
+}
+
 interface GhIssue {
   number: number;
   title: string;
@@ -64,6 +75,25 @@ interface GhIssue {
   labels?: Array<string | { name?: string }>;
 }
 
+interface GhGraphQlDiscussionNode {
+  number: number;
+  title: string;
+  url: string;
+  closed: boolean;
+  updatedAt: string;
+  category?: { name?: string } | null;
+}
+
+interface GhDiscussionsGraphQlResponse {
+  data?: {
+    repository?: {
+      discussions?: { nodes?: GhGraphQlDiscussionNode[] };
+      pinnedDiscussions?: { nodes?: Array<{ discussion?: { number?: number } | null }> };
+    };
+  };
+  errors?: Array<{ message?: string }>;
+}
+
 export const TARGETS: readonly Target[] = [
   { file: 'profile/README.md', lang: 'en' },
   { file: 'profile/README.zh-CN.md', lang: 'zh' },
@@ -71,20 +101,49 @@ export const TARGETS: readonly Target[] = [
 
 export const SAMPLE_ISSUES: readonly OrgIssue[] = [
   {
+    repo: 'lean4-wasm',
+    number: 6,
+    title: '[Help Wanted] Stabilize wasm64 Memory Management & Web Worker LSP Performance',
+    html_url: 'https://github.com/Qedium/lean4-wasm/issues/6',
+    labels: ['help wanted'],
+    updated_at: '2026-12-01T00:00:00Z',
+  },
+];
+
+export const SAMPLE_DISCUSSIONS: readonly OrgDiscussion[] = [
+  {
     repo: 'lean-init-ide',
-    number: 42,
-    title: 'Translate lesson 12 hints into Japanese',
-    html_url: 'https://github.com/Qedium/lean-init-ide/issues/42',
-    labels: ['i18n'],
-    updated_at: '2026-11-28T00:00:00Z',
+    number: 74,
+    title: 'Roadmap & Public TODO · 项目路线图与公开待办',
+    url: 'https://github.com/Qedium/lean-init-ide/discussions/74',
+    category: 'Announcements',
+    updated_at: '2026-12-06T00:00:00Z',
+    pinned: true,
   },
   {
-    repo: 'lean4-wasm',
-    number: 7,
-    title: 'Reduce wasm64 memory churn in the LSP worker',
-    html_url: 'https://github.com/Qedium/lean4-wasm/issues/7',
-    labels: ['help wanted'],
-    updated_at: '2026-11-27T00:00:00Z',
+    repo: 'lean-init-ide',
+    number: 154,
+    title:
+      '[i18n] Community Internationalization: Translate UI, Lessons & Games / 社区多语言翻译征集',
+    url: 'https://github.com/Qedium/lean-init-ide/discussions/154',
+    category: 'General',
+    updated_at: '2026-12-06T02:09:31Z',
+  },
+  {
+    repo: 'lean-init-ide',
+    number: 155,
+    title: '[Feedback] Lesson Testing & Formal Math Pedagogy Review / 课程体检与教学法反馈',
+    url: 'https://github.com/Qedium/lean-init-ide/discussions/155',
+    category: 'General',
+    updated_at: '2026-12-06T02:09:35Z',
+  },
+  {
+    repo: 'lean-init-ide',
+    number: 75,
+    title: 'Proof Arcade 题库共创 / 社区挑战征集 · Community Challenges',
+    url: 'https://github.com/Qedium/lean-init-ide/discussions/75',
+    category: 'Ideas',
+    updated_at: '2026-11-25T05:32:37Z',
   },
 ];
 
@@ -132,12 +191,43 @@ export function mergeIssues(
     .slice(0, limit);
 }
 
-export function renderBlock(lang: Lang, issues: readonly OrgIssue[]): string {
+/**
+ * Filter excluded discussions and sort pinned discussions first, then by
+ * most recently updated (tie-breaking by discussion number).
+ */
+export function selectDiscussions(
+  discussions: readonly OrgDiscussion[],
+  limit = MAX_DISCUSSIONS,
+): OrgDiscussion[] {
+  const byNumber = new Map<number, OrgDiscussion>();
+  for (const discussion of discussions) {
+    if (EXCLUDED_DISCUSSION_NUMBERS.has(discussion.number)) continue;
+    byNumber.set(discussion.number, discussion);
+  }
+
+  return [...byNumber.values()]
+    .sort((a, b) => {
+      const pinnedDelta = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinnedDelta !== 0) return pinnedDelta;
+      const updatedDelta = Date.parse(b.updated_at) - Date.parse(a.updated_at);
+      if (updatedDelta !== 0) return updatedDelta;
+      return a.number - b.number;
+    })
+    .slice(0, limit);
+}
+
+export function renderBlock(
+  lang: Lang,
+  issues: readonly OrgIssue[],
+  discussions: readonly OrgDiscussion[] = [],
+): string {
   const lines: string[] = [];
-  const emptyText =
+  const emptyIssuesText =
     lang === 'en'
-      ? '- No open `help wanted` or `i18n` items right now — new volunteers are always welcome.'
-      : '- 当前暂无开放的 `help wanted` 或 `i18n` 任务，欢迎随时加入，新的机会会很快出现。';
+      ? '- No open `help wanted` or `i18n` issues right now — check Discussions above or open a new proposal.'
+      : '- 当前暂无开放的 `help wanted` 或 `i18n` Issue，欢迎直接参与上方 Discussions。';
+  const emptyDiscussionsText =
+    lang === 'en' ? '- No open community discussions right now.' : '- 当前暂无开放中的社区讨论帖。';
 
   lines.push(START);
   lines.push(
@@ -147,12 +237,31 @@ export function renderBlock(lang: Lang, issues: readonly OrgIssue[]): string {
   );
   lines.push('');
   lines.push(
-    lang === 'en' ? '### Live Signals · Open Community Work' : '### 实时动态 · 开放中的社区任务',
+    lang === 'en' ? '### Live Signals · Open Community Work' : '### 实时动态 · 开放中的社区协作',
+  );
+  lines.push('');
+  lines.push(lang === 'en' ? '#### Community Discussions' : '#### 开放中的社区讨论（Discussions）');
+  lines.push('');
+
+  if (discussions.length === 0) {
+    lines.push(emptyDiscussionsText);
+  } else {
+    for (const discussion of discussions) {
+      const categoryBadge = discussion.category ? ` · \`${sanitize(discussion.category)}\`` : '';
+      lines.push(
+        `- [${discussion.repo}#${discussion.number} — ${sanitize(discussion.title)}](${discussion.url})${categoryBadge}`,
+      );
+    }
+  }
+
+  lines.push('');
+  lines.push(
+    lang === 'en' ? '#### Open Help-Wanted Issues' : '#### 开放中的工程悬赏（Help Wanted Issues）',
   );
   lines.push('');
 
   if (issues.length === 0) {
-    lines.push(emptyText);
+    lines.push(emptyIssuesText);
   } else {
     for (const issue of issues) {
       const tags = issue.labels.map((label) => `\`${label}\``).join(' ');
@@ -166,8 +275,8 @@ export function renderBlock(lang: Lang, issues: readonly OrgIssue[]): string {
   lines.push('');
   lines.push(
     lang === 'en'
-      ? '_Refreshed automatically from both repositories; issues are the single entry point for contributions._'
-      : '_本区块由两个仓库的 Issue 自动刷新，Issue 是参与贡献的唯一入口。_',
+      ? '_Refreshed automatically from GitHub Discussions & Issues across both repositories; use Discussions for Q&A, ideas, i18n & pedagogy, and Issues for actionable engineering work._'
+      : '_本区块由两仓 Discussions 与 Issues 自动刷新；问答、提案、翻译认领与教学反馈请走 Discussions，可由 PR 关闭的工程任务与缺陷走 Issues。_',
   );
   lines.push(END);
   return lines.join('\n');
@@ -218,6 +327,35 @@ async function github(path: string): Promise<unknown> {
   return response.json();
 }
 
+async function githubGraphQl<T>(
+  query: string,
+  variables: Record<string, unknown> = {},
+): Promise<T> {
+  const token = process.env.GITHUB_TOKEN?.trim();
+  if (!token) {
+    throw new Error('GITHUB_TOKEN is required to query GitHub Discussions via GraphQL API');
+  }
+
+  const response = await fetch('https://api.github.com/graphql', {
+    method: 'POST',
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'Qedium-org-sync',
+    },
+    body: JSON.stringify({ query, variables }),
+  });
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    throw new Error(
+      `POST /graphql -> ${response.status} ${response.statusText} ${body.slice(0, 200)}`,
+    );
+  }
+  return (await response.json()) as T;
+}
+
 export async function fetchIssues(offline: boolean): Promise<OrgIssue[]> {
   if (offline) {
     log('offline mode: using deterministic sample issues');
@@ -260,6 +398,68 @@ export async function fetchIssues(offline: boolean): Promise<OrgIssue[]> {
   return mergeIssues(groups);
 }
 
+const DISCUSSIONS_QUERY = `
+  query($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) {
+      discussions(first: 20, states: [OPEN], orderBy: { field: UPDATED_AT, direction: DESC }) {
+        nodes {
+          number
+          title
+          url
+          closed
+          updatedAt
+          category { name }
+        }
+      }
+      pinnedDiscussions(first: 10) {
+        nodes {
+          discussion { number }
+        }
+      }
+    }
+  }
+`;
+
+export async function fetchDiscussions(offline: boolean): Promise<OrgDiscussion[]> {
+  if (offline) {
+    log('offline mode: using deterministic sample discussions');
+    return selectDiscussions(SAMPLE_DISCUSSIONS);
+  }
+
+  const payload = await githubGraphQl<GhDiscussionsGraphQlResponse>(DISCUSSIONS_QUERY, {
+    owner: ORG,
+    name: DISCUSSION_REPO,
+  });
+
+  if (payload.errors && payload.errors.length > 0) {
+    const messages = payload.errors.map((err) => err.message ?? 'unknown GraphQL error').join('; ');
+    throw new Error(`GraphQL discussions query failed: ${messages}`);
+  }
+
+  const repoData = payload.data?.repository;
+  const pinnedSet = new Set<number>(
+    (repoData?.pinnedDiscussions?.nodes ?? [])
+      .map((node) => node.discussion?.number)
+      .filter((num): num is number => typeof num === 'number'),
+  );
+
+  const openDiscussions: OrgDiscussion[] = [];
+  for (const node of repoData?.discussions?.nodes ?? []) {
+    if (node.closed) continue;
+    openDiscussions.push({
+      repo: DISCUSSION_REPO,
+      number: node.number,
+      title: node.title,
+      url: node.url,
+      category: node.category?.name ?? '',
+      updated_at: node.updatedAt,
+      pinned: pinnedSet.has(node.number),
+    });
+  }
+
+  return selectDiscussions(openDiscussions);
+}
+
 export interface SyncOptions {
   dryRun: boolean;
   offline: boolean;
@@ -267,13 +467,16 @@ export interface SyncOptions {
 }
 
 export async function syncProfile(options: SyncOptions): Promise<void> {
-  const issues = await fetchIssues(options.offline);
-  log(`fetched ${issues.length} open issue(s)`);
+  const [issues, discussions] = await Promise.all([
+    fetchIssues(options.offline),
+    fetchDiscussions(options.offline),
+  ]);
+  log(`fetched ${discussions.length} open discussion(s) and ${issues.length} open issue(s)`);
 
   for (const target of TARGETS) {
     const file = resolve(options.root, target.file);
     const original = await readFile(file, 'utf8');
-    const block = renderBlock(target.lang, issues);
+    const block = renderBlock(target.lang, issues, discussions);
     const updated = replaceBlock(original, block, target.file);
 
     if (options.dryRun) {

@@ -44,5 +44,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add profile/README.md profile/README.zh-CN.md
-          git commit -m "chore: sync org profile issue signals [skip ci]"
+          git commit -m "chore: sync org profile discussion & issue signals [skip ci]"
           git push
+
+      - name: Verify live README ↔ Discussions / Issues parity across org
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm run verify:live-refs

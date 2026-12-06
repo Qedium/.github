@@ -16,6 +16,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "verify:docs": "node scripts/verify-docs.ts",
+    "verify:live-refs": "node scripts/verify-live-refs.ts",
     "test": "vitest run"
   },
   "devDependencies": {

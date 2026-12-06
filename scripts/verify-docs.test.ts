@@ -32,4 +32,31 @@ describe('verifyOrgControlPlane', () => {
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it('catches profile bilingual discussion drift and stale closed issue links', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'qedium-org-profile-'));
+    try {
+      mkdirSync(join(tmp, 'profile'), { recursive: true });
+      writeFileSync(
+        join(tmp, 'profile', 'README.md'),
+        [
+          '# Qedium',
+          '- https://github.com/Qedium/lean-init-ide/discussions/74',
+          '- https://github.com/Qedium/lean-init-ide/issues/96',
+        ].join('\n'),
+      );
+      writeFileSync(
+        join(tmp, 'profile', 'README.zh-CN.md'),
+        ['# Qedium', '- https://github.com/Qedium/lean-init-ide/discussions/74'].join('\n'),
+      );
+      writeFileSync(join(tmp, 'SUPPORT.md'), '# Support\n');
+
+      const errors = verifyOrgControlPlane(tmp);
+      expect(errors.some((e) => e.includes('issues/96'))).toBe(true);
+      expect(errors.some((e) => e.includes('discussions/154'))).toBe(true);
+      expect(errors.some((e) => e.includes('SUPPORT.md'))).toBe(true);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

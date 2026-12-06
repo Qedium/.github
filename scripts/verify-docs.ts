@@ -4,7 +4,9 @@
  * 1. 所有 Markdown 文档非空且不含断链；
  * 2. 禁止残留旧组织名 `lean-online`；
  * 3. `.github/workflows/*.yml` 均显式声明顶层 `permissions:`；
- * 4. `GOVERNANCE.md` 明确记录定时同步工作流白名单例外。
+ * 4. `GOVERNANCE.md` 明确记录定时同步工作流白名单例外；
+ * 5. `profile/README.md` 与 `profile/README.zh-CN.md` 的 GitHub Discussions / Issues 入口完全对齐；
+ * 6. 禁止组织主页与 `SUPPORT.md` 引用已关闭/已迁移的历史 Issue 或 Discussion。
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
@@ -12,8 +14,36 @@ import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'coverage', 'dist']);
-const SELF_FILES = new Set(['scripts/verify-docs.ts', 'scripts/verify-docs.test.ts']);
+const SELF_FILES = new Set([
+  'scripts/verify-docs.ts',
+  'scripts/verify-docs.test.ts',
+  'scripts/verify-live-refs.ts',
+  'scripts/verify-live-refs.test.ts',
+]);
 const LEGACY_ORG_NAME = 'lean-online';
+
+const REQUIRED_PROFILE_DISCUSSIONS = [
+  'https://github.com/Qedium/lean-init-ide/discussions/74',
+  'https://github.com/Qedium/lean-init-ide/discussions/75',
+  'https://github.com/Qedium/lean-init-ide/discussions/154',
+  'https://github.com/Qedium/lean-init-ide/discussions/155',
+] as const;
+
+const REQUIRED_SUPPORT_DISCUSSIONS = [
+  'https://github.com/Qedium/lean-init-ide/discussions',
+  'https://github.com/Qedium/lean-init-ide/discussions/154',
+  'https://github.com/Qedium/lean-init-ide/discussions/155',
+] as const;
+
+const FORBIDDEN_CLOSED_REFS = [
+  'https://github.com/Qedium/lean-init-ide/issues/76',
+  'https://github.com/Qedium/lean-init-ide/issues/77',
+  'https://github.com/Qedium/lean-init-ide/issues/96',
+  'https://github.com/Qedium/lean-init-ide/issues/97',
+  'https://github.com/Qedium/lean4-wasm/issues/7',
+  'https://github.com/Qedium/lean-init-ide/discussions/81',
+  'https://github.com/Qedium/lean-init-ide/discussions/84',
+] as const;
 
 const rel = (rootDir: string, abs: string): string => relative(rootDir, abs).split('\\').join('/');
 
@@ -33,6 +63,18 @@ const walk = (dir: string, predicate: (name: string) => boolean, out: string[] =
 };
 
 const stripCodeFences = (markdown: string): string => markdown.replace(/```[\s\S]*?```/g, '');
+
+const extractOrgTrackerUrls = (markdown: string): Set<string> => {
+  const prose = stripCodeFences(markdown);
+  const urls = new Set<string>();
+  for (const match of prose.matchAll(
+    /https:\/\/github\.com\/Qedium\/[A-Za-z0-9_.-]+\/(?:discussions|issues)(?:\/[A-Za-z0-9_./-]+)?/g,
+  )) {
+    const url = (match[0] ?? '').replace(/[.,;:!?)]+$/, '');
+    if (url) urls.add(url);
+  }
+  return urls;
+};
 
 export function verifyOrgControlPlane(rootDir: string): string[] {
   const errors: string[] = [];
@@ -83,6 +125,62 @@ export function verifyOrgControlPlane(rootDir: string): string[] {
     const governance = readFileSync(governancePath, 'utf8');
     if (!governance.includes('org-sync.yml') || !governance.includes('sponsors.yml')) {
       errors.push('GOVERNANCE.md: 未说明 org-sync.yml / sponsors.yml 定时同步白名单例外');
+    }
+  }
+
+  const profileEnPath = resolve(rootDir, 'profile/README.md');
+  const profileZhPath = resolve(rootDir, 'profile/README.zh-CN.md');
+  if (existsSync(profileEnPath) && existsSync(profileZhPath)) {
+    const enContent = readFileSync(profileEnPath, 'utf8');
+    const zhContent = readFileSync(profileZhPath, 'utf8');
+    const enUrls = extractOrgTrackerUrls(enContent);
+    const zhUrls = extractOrgTrackerUrls(zhContent);
+
+    for (const url of enUrls) {
+      if (!zhUrls.has(url)) {
+        errors.push(`profile/README.zh-CN.md: 缺少英文主页引用的社区链接 ${url}`);
+      }
+    }
+    for (const url of zhUrls) {
+      if (!enUrls.has(url)) {
+        errors.push(`profile/README.md: 缺少中文主页引用的社区链接 ${url}`);
+      }
+    }
+
+    for (const required of REQUIRED_PROFILE_DISCUSSIONS) {
+      if (!enUrls.has(required)) {
+        errors.push(`profile/README.md: 缺少核心社区 Discussion 入口 ${required}`);
+      }
+      if (!zhUrls.has(required)) {
+        errors.push(`profile/README.zh-CN.md: 缺少核心社区 Discussion 入口 ${required}`);
+      }
+    }
+
+    for (const [label, content] of [
+      ['profile/README.md', enContent],
+      ['profile/README.zh-CN.md', zhContent],
+    ] as const) {
+      for (const forbidden of FORBIDDEN_CLOSED_REFS) {
+        if (content.includes(forbidden)) {
+          errors.push(`${label}: 仍引用已关闭或已迁移的历史工单/讨论 ${forbidden}`);
+        }
+      }
+    }
+  }
+
+  const supportPath = resolve(rootDir, 'SUPPORT.md');
+  if (existsSync(supportPath)) {
+    const supportContent = readFileSync(supportPath, 'utf8');
+    const supportUrls = extractOrgTrackerUrls(supportContent);
+    for (const required of REQUIRED_SUPPORT_DISCUSSIONS) {
+      if (!supportUrls.has(required)) {
+        errors.push(`SUPPORT.md: 缺少社区 Discussion 分流入口 ${required}`);
+      }
+    }
+    for (const forbidden of FORBIDDEN_CLOSED_REFS) {
+      if (supportContent.includes(forbidden)) {
+        errors.push(`SUPPORT.md: 仍引用已关闭或已迁移的历史工单/讨论 ${forbidden}`);
+      }
     }
   }
 

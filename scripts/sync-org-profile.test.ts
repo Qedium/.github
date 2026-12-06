@@ -7,6 +7,8 @@ import {
   renderBlock,
   replaceBlock,
   sanitize,
+  selectDiscussions,
+  type OrgDiscussion,
   type OrgIssue,
 } from './sync-org-profile.ts';
 
@@ -18,6 +20,18 @@ function issue(overrides: Partial<OrgIssue> = {}): OrgIssue {
     html_url: 'https://github.com/Qedium/lean-init-ide/issues/1',
     labels: ['help wanted'],
     updated_at: '2026-11-01T00:00:00Z',
+    ...overrides,
+  };
+}
+
+function discussion(overrides: Partial<OrgDiscussion> = {}): OrgDiscussion {
+  return {
+    repo: 'lean-init-ide',
+    number: 74,
+    title: 'Roadmap & Public TODO',
+    url: 'https://github.com/Qedium/lean-init-ide/discussions/74',
+    category: 'Announcements',
+    updated_at: '2026-12-01T00:00:00Z',
     ...overrides,
   };
 }
@@ -59,22 +73,41 @@ describe('mergeIssues', () => {
   });
 });
 
+describe('selectDiscussions', () => {
+  it('filters out excluded welcome threads and prioritizes pinned then recent discussions', () => {
+    const selected = selectDiscussions([
+      discussion({ number: 3, title: 'Welcome', updated_at: '2026-12-06T00:00:00Z' }),
+      discussion({ number: 75, updated_at: '2026-12-02T00:00:00Z' }),
+      discussion({ number: 74, pinned: true, updated_at: '2026-11-20T00:00:00Z' }),
+      discussion({ number: 154, updated_at: '2026-12-05T00:00:00Z' }),
+    ]);
+
+    expect(selected.map((entry) => entry.number)).toEqual([74, 154, 75]);
+  });
+});
+
 describe('renderBlock', () => {
-  it('renders bilingual blocks with issue links and labels', () => {
-    const en = renderBlock('en', [issue()]);
-    const zh = renderBlock('zh', [issue()]);
+  it('renders bilingual blocks with both discussions and issue links', () => {
+    const en = renderBlock('en', [issue()], [discussion()]);
+    const zh = renderBlock('zh', [issue()], [discussion()]);
 
     expect(en.startsWith(START)).toBe(true);
     expect(en.endsWith(END)).toBe(true);
-    expect(en).toContain('Live Signals');
+    expect(en).toContain('Community Discussions');
+    expect(en).toContain('[lean-init-ide#74 — Roadmap & Public TODO]');
     expect(en).toContain('[lean-init-ide#1 — Example issue]');
-    expect(zh).toContain('实时动态');
+    expect(zh).toContain('开放中的社区讨论');
+    expect(zh).toContain('`Announcements`');
     expect(zh).toContain('`help wanted`');
   });
 
-  it('renders an empty-state hint when nothing is open', () => {
-    expect(renderBlock('en', [])).toContain('No open `help wanted` or `i18n` items');
-    expect(renderBlock('zh', [])).toContain('当前暂无开放的');
+  it('renders empty-state hints when neither discussions nor issues are open', () => {
+    const en = renderBlock('en', [], []);
+    const zh = renderBlock('zh', [], []);
+    expect(en).toContain('No open community discussions');
+    expect(en).toContain('No open `help wanted` or `i18n` issues');
+    expect(zh).toContain('当前暂无开放中的社区讨论帖');
+    expect(zh).toContain('当前暂无开放的 `help wanted` 或 `i18n` Issue');
   });
 });
 
@@ -82,7 +115,7 @@ describe('replaceBlock', () => {
   const source = `# Title\n\n${START}\nold content\n${END}\n\nKeep me.\n`;
 
   it('replaces only the marker region and preserves manual prose', () => {
-    const result = replaceBlock(source, renderBlock('en', []), 'profile/README.md');
+    const result = replaceBlock(source, renderBlock('en', [], []), 'profile/README.md');
 
     expect(result.startsWith('# Title\n\n')).toBe(true);
     expect(result.endsWith('\n\nKeep me.\n')).toBe(true);
@@ -91,8 +124,9 @@ describe('replaceBlock', () => {
   });
 
   it('is idempotent when the same block is applied twice', () => {
-    const once = replaceBlock(source, renderBlock('en', [issue()]), 'profile/README.md');
-    const twice = replaceBlock(once, renderBlock('en', [issue()]), 'profile/README.md');
+    const block = renderBlock('en', [issue()], [discussion()]);
+    const once = replaceBlock(source, block, 'profile/README.md');
+    const twice = replaceBlock(once, block, 'profile/README.md');
 
     expect(twice).toBe(once);
   });
