@@ -13,10 +13,10 @@ _让每个人打开浏览器就能零安装运行真正的 Lean 4 编译器与�
 
 We keep the browser application and the WebAssembly compiler runtime strictly separated to minimize glue code and make contributing straightforward:
 
-| Repository                                                          | Focus                                                                                                                                        | Best For                                             |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Repository                                                          | Focus                                                                                                                                                    | Best For                                             |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | **[Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide)** | Browser-native Lean 4.36.0 IDE, 27 bilingual lessons, Proof Games (NNG4 / Set Theory / Logic), challenges, and on-demand full Mathlib 4 (10,035 modules) | Educators, Lean learners, frontend devs, translators |
-| **[Qedium/lean4-wasm](https://github.com/Qedium/lean4-wasm)**       | Soft fork of `leanprover/lean4` targeting WebAssembly (`wasm32` / experimental `wasm64`), runtime build chain, and versioned asset manifests | Systems, C++/Emscripten, WebAssembly & CI engineers  |
+| **[Qedium/lean4-wasm](https://github.com/Qedium/lean4-wasm)**       | Soft fork of `leanprover/lean4` targeting WebAssembly (`wasm32` / experimental `wasm64`), runtime build chain, and versioned asset manifests             | Systems, C++/Emscripten, WebAssembly & CI engineers  |
 
 ## Roadmap
 
