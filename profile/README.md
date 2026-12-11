@@ -38,8 +38,6 @@ We keep the browser application and the WebAssembly compiler runtime strictly se
 
 #### Open Help-Wanted Issues
 
-- [lean-init-ide#161 — feat(playground): add Goal hypothesis diff highlight and one-click starter templates](https://github.com/Qedium/lean-init-ide/issues/161) · `help wanted`
-- [lean-init-ide#160 — feat(games): extend natural-language Goal translator & autocomplete to Set Theory and Logic games](https://github.com/Qedium/lean-init-ide/issues/160) · `help wanted`
 - [lean-init-ide#127 — feat(i18n): 动态按需 Locale 架构与多语种（ja/de/fr/ko）SSG 扩展](https://github.com/Qedium/lean-init-ide/issues/127) · `i18n`
 - [lean-init-ide#128 — feat(curriculum): 27 课双语（54 页）与 11 挑战 + 12 层证明爬塔 Lean 4.36 真核体检与测试攻坚](https://github.com/Qedium/lean-init-ide/issues/128) · `help wanted`
 - [lean-init-ide#130 — test(coverage): 全仓单测分支覆盖率攻坚（→90%+）+ SW/OPFS/Wasm64 故障注入 + NNG E2E](https://github.com/Qedium/lean-init-ide/issues/130) · `help wanted`
