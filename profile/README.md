@@ -58,7 +58,7 @@ Pick any open discussion or issue above to jump in: use **Discussions** for peda
 
 ## Sponsorship & Collaboration
 
-Our open-source core remains free to advance mathematical equity; sponsorships and institutional collaborations help sustain CDN bandwidth, CI compute, and ongoing development.
+Our open-source core remains free to advance mathematical equity; sponsorships and institutional collaborations support ongoing development and long-term maintenance.
 
 - **Sponsor**: [Ko-fi (USD / PayPal)](https://ko-fi.com/androidpeople) · [Afdian / 爱发电 (CNY)](https://ifdian.net/a/androidpeople)
 - **Grants, Custom Courseware & Formal Verification Consulting**: [sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)
