@@ -2,17 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { evaluatePrBody } from './check-pr-body.ts';
 
 describe('evaluatePrBody', () => {
-  it('accepts bilingual EN-top + collapsible Simplified Chinese PR descriptions', () => {
+  it('accepts bilingual top-placed collapsible Simplified Chinese + English Summary PR descriptions', () => {
     const valid = [
-      '## Summary',
-      '',
-      'Add bilingual PR body verification gate across Qedium repositories.',
-      '',
       '<details>',
       '<summary>简体中文</summary>',
       '',
-      '为 Qedium 仓库新增英汉双语 PR 描述校验门禁。',
+      '为 Qedium 仓库对齐英汉双语 PR 描述模板与校验门禁。',
       '</details>',
+      '',
+      '## Summary',
+      '',
+      'Align bilingual PR body template and verification gate across Qedium repositories.',
       '',
       '## Verification',
       '',
@@ -22,7 +22,29 @@ describe('evaluatePrBody', () => {
     expect(evaluatePrBody({ body: valid, author: 'alice' }).ok).toBe(true);
   });
 
-  it('rejects monolingual PR bodies, untouched placeholders, and unchecked checklists', () => {
+  it('rejects Simplified Chinese details block placed below English Summary', () => {
+    const zhBottom = [
+      '## Summary',
+      '',
+      'Align bilingual PR body template and verification gate across Qedium repositories.',
+      '',
+      '<details>',
+      '<summary>简体中文</summary>',
+      '',
+      '为 Qedium 仓库对齐英汉双语 PR 描述模板与校验门禁。',
+      '</details>',
+      '',
+      '## Verification',
+      '',
+      '- [x] `pnpm test`',
+    ].join('\n');
+
+    const verdict = evaluatePrBody({ body: zhBottom, author: 'alice' });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.errors.some((e) => e.includes('必须置顶'))).toBe(true);
+  });
+
+  it('rejects monolingual PR bodies, untouched placeholders, and unchecked/missing checklists', () => {
     const enOnly = evaluatePrBody({
       body: '## Summary\n\nUpdate org profile sync script.\n\n- [x] `pnpm test`',
       author: 'alice',
@@ -38,18 +60,25 @@ describe('evaluatePrBody', () => {
     expect(zhOnly.errors.some((e) => e.includes('缺少英文正文'))).toBe(true);
 
     const placeholder = evaluatePrBody({
-      body: '<!-- Describe what changed, why it matters, and any org-wide governance impact in English. -->',
+      body: '<!-- Describe what changed, why it matters, and any user-visible or org-wide impact in English. -->',
       author: 'alice',
     });
     expect(placeholder.ok).toBe(false);
     expect(placeholder.errors.some((e) => e.includes('占位文字'))).toBe(true);
 
     const unchecked = evaluatePrBody({
-      body: '## Summary\n\nFix workflow permissions. 修复工作流权限。\n\n- [ ] `pnpm test`',
+      body: '<details><summary>简体中文</summary>修复工作流权限。</details>\n\n## Summary\n\nFix workflow permissions.\n\n- [ ] `pnpm test`',
       author: 'alice',
     });
     expect(unchecked.ok).toBe(false);
     expect(unchecked.errors.some((e) => e.includes('未勾选'))).toBe(true);
+
+    const noCheckbox = evaluatePrBody({
+      body: '<details><summary>简体中文</summary>修复工作流权限。</details>\n\n## Summary\n\nFix workflow permissions.',
+      author: 'alice',
+    });
+    expect(noCheckbox.ok).toBe(false);
+    expect(noCheckbox.errors.some((e) => e.includes('缺少已勾选'))).toBe(true);
   });
 
   it('skips automated dependency bots', () => {
