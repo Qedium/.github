@@ -3,25 +3,34 @@
 > **[English](https://github.com/Qedium)** | **简体中文**
 
 **通过零安装形式化验证，推动数学平权。**  
-Qedium 致力于打造 100% 浏览器本地运行的 Lean 4 WebAssembly 真编译器、完整 LSP 语言服务与交互式教学平台——无需配置本地环境、无需云端排队，打开网页就能写下由机器严格验证的数学证明。
+Qedium 打造 100% 浏览器本地运行的 Lean 4.36.0 WebAssembly 真编译器、完整 LSP 语言服务与交互式证明课程——无需配置本地工具链、无需云端排队，打开网页即可写下由机器严格验证的数学证明。
 
-- 🌐 **在线体验主站**：[criticalthinking.de5.net](https://criticalthinking.de5.net) _（备用站点：[lean-init-ide.pages.dev](https://lean-init-ide.pages.dev)）_
-- ✉️ **赞助、投资与商务合作**：[sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)
+🌐 **在线主站**：[criticalthinking.de5.net](https://criticalthinking.de5.net) · **备用站点**：[lean-init-ide.pages.dev](https://lean-init-ide.pages.dev)
 
-## 核心仓库与架构分工
+## 核心仓库与架构
 
-为了减少胶水桥接、降低新人参与门槛，我们将**前端教学应用**与**底层 WASM 运行时**严格拆分为两个独立仓库，通过版本化资产契约对接：
+我们将浏览器前端应用与底层 WebAssembly 编译运行时拆分为两个独立仓库，通过版本化资产契约解耦，减少胶水代码并让协作者聚焦各自领域：
 
 | 仓库                                                                | 核心职责                                                                                                                   | 适合哪类协作者                                                 |
 | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | **[Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide)** | 浏览器原生 Lean 4.36.0 IDE、27 节双语课程、证明游戏（NNG4 / 集合论 / 逻辑）、挑战场与全量 Mathlib 4（10,035 模块）按需加载 | 数学/CS 教师与学生、Lean 爱好者、前端开发者、翻译志愿者        |
-| **[Qedium/lean4-wasm](https://github.com/Qedium/lean4-wasm)**       | `leanprover/lean4` 的 WebAssembly 软 Fork（`wasm32` / 实验性 `wasm64`）、编译构建链与分片资产清单                          | 系统/编译器工程师、C++/Emscripten、WebAssembly 与 CI/CD 维护者 |
+| **[Qedium/lean4-wasm](https://github.com/Qedium/lean4-wasm)**       | `leanprover/lean4` 的 WebAssembly 软 Fork（`wasm32` / 实验性 `wasm64`）、分片资产构建链与版本化发布清单                    | 系统/编译器工程师、C++/Emscripten、WebAssembly 与 CI/CD 维护者 |
 
-## 路线图（Roadmap）
+```mermaid
+flowchart LR
+  W["lean4-wasm<br/>软 Fork 与分片资产构建"]
+  C["版本化资产契约<br/>Manifest · SHA-256 · olean 分片"]
+  I["lean-init-ide<br/>同源 /cdn/ · R2 · 浏览器 Web Worker LSP"]
+  W --> C --> I
+```
 
-- **当前阶段（Now）**：桌面端 `wasm64` 全量 Mathlib 4（10,035 模块）按需分片加载（8 GiB 上限）、全平台 `wasm32`（`Init` + `Std`/`Batteries` 按需挂载）、交互式证明游戏（NNG4 / 集合论 / 逻辑）与社区多语言共建。
-- **下一阶段（Next）**：`wasm32` 分平台内存策略（iOS 1 GiB / 其他平台 4 GiB）、轻量教学扩展库（`Aesop` / `Plausible` / `Qq`）、Goal 假设 Diff 与 Playground 模板，以及跨仓清单自动同步 PR。
-- **远期目标（Later）**：可复用无头 WASM/LSP SDK、SLSA 运行时签名溯源，以及面向全球高校与自学者的零安装教学沙盒。
+## 路线图
+
+- **Now（已落地）**：桌面端 `wasm64` 全量 Mathlib 4（10,035 模块）按需分片加载（8 GiB 上限）、全平台 `wasm32` 分平台内存策略（iOS 1 GiB / 桌面 4 GiB，`Init` + 按需挂载 `Std` / `Batteries`）、27 节双语课程、交互式证明游戏（NNG4 / 集合论 / 逻辑）与社区多语言共建。
+- **Next（近期推进）**：轻量 `wasm32` 教学扩展库（`Aesop` / `Plausible` / `Qq`）、Goal 假设 Diff 与 Playground 模板、更多社区语种扩展，以及跨仓资产清单自动同步 PR。
+- **Later（远期演进）**：可复用无头 WASM/LSP SDK、SLSA 签名运行时发布，以及面向全球高校与自学者的零安装教学沙盒。
+
+## 社区协作与参与
 
 <!-- AUTO:START -->
 <!-- 由 scripts/sync-org-profile.ts 自动生成，请勿修改标记内部内容。 -->
@@ -45,26 +54,14 @@ Qedium 致力于打造 100% 浏览器本地运行的 Lean 4 WebAssembly 真编�
 _本区块由两仓 Discussions 与 Issues 自动刷新；问答、提案、翻译认领与教学反馈请走 Discussions，可由 PR 关闭的工程任务与缺陷走 Issues。_
 <!-- AUTO:END -->
 
-## 招募志愿者（Help Wanted）
+欢迎直接认领上方的开放讨论或工程任务：教学反馈、题库共创与多语言翻译请走 **Discussions**，前端与课程改动请提交至 [`lean-init-ide`](https://github.com/Qedium/lean-init-ide)，WASM 运行时与 CI 改动请提交至 [`lean4-wasm`](https://github.com/Qedium/lean4-wasm)。详见[贡献指南](https://github.com/Qedium/.github/blob/main/CONTRIBUTING.md)与[社区支持](https://github.com/Qedium/.github/blob/main/SUPPORT.md)。
 
-目前项目由独立开发者发起，个人精力与 AI/CI 算力有限，诚邀志同道合的伙伴一起共建：
+## 赞助与合作
 
-- 🧪 **教学测试与课程打磨**：在 [Discussion #155](https://github.com/Qedium/lean-init-ide/discussions/155) 中认领 27 节课程、NNG4 与挑战场的体验体检与教学法反馈（明确可复现的页面或代码缺陷请提在 [lean-init-ide Issues](https://github.com/Qedium/lean-init-ide/issues)）。
-- ⚙️ **WASM 底层与 CI/CD 维护**：在 [lean4-wasm Issues](https://github.com/Qedium/lean4-wasm/issues) 中协助优化 `wasm64` 内存管理、Web Worker LSP 性能以及精简构建流水线。
-- 🌍 **多语言国际化（i18n）**：协助校对中英文文案，或将界面、27 节课程与证明游戏翻译成日、法、德、西等更多语言，直接前往 [Discussion #154](https://github.com/Qedium/lean-init-ide/discussions/154) 认领。
-- 🗺️ **公开路线图与题库共创**：在 [Discussion #74](https://github.com/Qedium/lean-init-ide/discussions/74) 查看排期与可认领任务，在 [Discussion #75](https://github.com/Qedium/lean-init-ide/discussions/75) 投稿 Proof Arcade 挑战题。
+我们的开源核心永久免费，服务于“数学平权”的初衷；赞助与机构合作用于覆盖 CDN 带宽、CI 算力与持续研发维护。
 
-## 赞助、资助与商业合作（两条腿走路）
-
-我们的开源核心永久免费，服务于“数学平权”的初衷；同时为了覆盖 CDN 带宽、CI 算力与全职研发成本，我们欢迎以下形式的资金支持与商业合作：
-
-- **Ko-fi (USD / PayPal)**：https://ko-fi.com/androidpeople
-- **爱发电（Afdian / CNY）**：https://ifdian.net/a/androidpeople
-- **开源赞助 / 科研基金 / 早期投资**：支持零安装形式化验证基础设施与免费数学教育普及。
-- **定制形式化数学教育方案**：面向高校、中学竞赛团队与教育机构，提供私有化/定制版零安装 Lean 教学沙盒、专属交互课纲与作业自动评测面板。
-- **形式化验证与核心遗留系统重构**：承接基于 Lean 4 的关键算法/协议形式化建模验证，以及高复杂度核心业务代码的规范化重构与维护咨询。
-
-如有赞助、投资或项目定制需求，请直接邮件联系：**[sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)**。
+- **开源赞助**：[Ko-fi（USD / PayPal）](https://ko-fi.com/androidpeople) · [爱发电（Afdian / CNY）](https://ifdian.net/a/androidpeople)
+- **科研资助、定制教学沙盒与形式化验证咨询**：[sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)
 
 [![赞助者墙](https://raw.githubusercontent.com/Qedium/.github/main/sponsorkit/sponsors.svg)](https://ifdian.net/a/androidpeople)
 

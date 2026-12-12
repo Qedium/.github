@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
  * Qedium/.github 组织控制面文档与工作流治理门禁（零外部依赖，Node 24+ 原生运行）：
- * 1. 所有 Markdown 文档非空且不含断链；
+ * 1. 所有 Markdown 文档非空、无相对路径断链（含图片链接）与空链接目标、无明显残留占位符；
  * 2. 禁止残留旧组织名 `lean-online`；
  * 3. `.github/workflows/*.yml` 均显式声明顶层 `permissions:`；
  * 4. `GOVERNANCE.md` 明确记录定时同步工作流白名单例外；
- * 5. `profile/README.md` 与 `profile/README.zh-CN.md` 的 GitHub Discussions / Issues 入口完全对齐；
+ * 5. `profile/README.md` 与 `profile/README.zh-CN.md` 的 `##` 二级标题数量一致、均保留合法的
+ *    `<!-- AUTO:START -->` / `<!-- AUTO:END -->` 自动同步标记，且 GitHub Discussions / Issues 入口完全对齐；
  * 6. 禁止组织主页与 `SUPPORT.md` 引用已关闭/已迁移的历史 Issue 或 Discussion。
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -21,6 +22,16 @@ const SELF_FILES = new Set([
   'scripts/verify-live-refs.test.ts',
 ]);
 const LEGACY_ORG_NAME = 'lean-online';
+const AUTO_START = '<!-- AUTO:START -->';
+const AUTO_END = '<!-- AUTO:END -->';
+
+const PLACEHOLDER_PATTERNS: readonly { readonly label: string; readonly regex: RegExp }[] = [
+  { label: 'TODO:', regex: /\bTODO\s*:/i },
+  { label: '[TODO]/[TBD]/[FIXME]', regex: /\[(?:TODO|TBD|FIXME|Insert\b[^\]]*|待补充|待填写)\]/i },
+  { label: 'TBD/FIXME/XXX/PLACEHOLDER', regex: /\b(?:TBD|FIXME|XXX|PLACEHOLDER)\b/ },
+  { label: 'Lorem ipsum', regex: /\bLorem ipsum\b/i },
+  { label: 'example.com', regex: /https?:\/\/example\.com\b/i },
+];
 
 const REQUIRED_PROFILE_DISCUSSIONS = [
   'https://github.com/Qedium/lean-init-ide/discussions/74',
@@ -64,6 +75,53 @@ const walk = (dir: string, predicate: (name: string) => boolean, out: string[] =
 
 const stripCodeFences = (markdown: string): string => markdown.replace(/```[\s\S]*?```/g, '');
 
+const stripAutoBlock = (markdown: string): string => {
+  const start = markdown.indexOf(AUTO_START);
+  const end = markdown.indexOf(AUTO_END);
+  if (start === -1 || end === -1 || end < start) return markdown;
+  return `${markdown.slice(0, start)}\n${markdown.slice(end + AUTO_END.length)}`;
+};
+
+const stripHtmlComments = (markdown: string): string => {
+  let cur = markdown;
+  for (;;) {
+    const start = cur.indexOf('<!--');
+    if (start === -1) break;
+    const end = cur.indexOf('-->', start + 4);
+    if (end === -1) {
+      cur = cur.slice(0, start);
+      break;
+    }
+    cur = cur.slice(0, start) + cur.slice(end + 3);
+  }
+  return cur;
+};
+
+const extractH2Headings = (markdown: string): string[] => {
+  const prose = stripCodeFences(markdown);
+  return [...prose.matchAll(/^##\s+(.+)$/gm)].map((match) => (match[1] ?? '').trim());
+};
+
+const checkAutoMarkers = (file: string, content: string): string[] => {
+  const errors: string[] = [];
+  const start = content.indexOf(AUTO_START);
+  const end = content.indexOf(AUTO_END);
+  if (start === -1 || end === -1) {
+    errors.push(`${file}: 缺少自动同步标记 ${AUTO_START} / ${AUTO_END}`);
+    return errors;
+  }
+  if (
+    content.indexOf(AUTO_START, start + AUTO_START.length) !== -1 ||
+    content.indexOf(AUTO_END, end + AUTO_END.length) !== -1
+  ) {
+    errors.push(`${file}: 存在重复的自动同步标记 ${AUTO_START} / ${AUTO_END}`);
+  }
+  if (end < start) {
+    errors.push(`${file}: 自动同步标记顺序错误（${AUTO_END} 位于 ${AUTO_START} 之前）`);
+  }
+  return errors;
+};
+
 const extractOrgTrackerUrls = (markdown: string): Set<string> => {
   const prose = stripCodeFences(markdown);
   const urls = new Set<string>();
@@ -88,13 +146,25 @@ export function verifyOrgControlPlane(rootDir: string): string[] {
       continue;
     }
     const prose = stripCodeFences(content);
-    for (const match of prose.matchAll(/(?<!!)\[[^\]\n]+\]\(([^)\s]+)\)/g)) {
-      const raw = match[1] ?? '';
+
+    if (/!?\[[^\]\n]+\]\(\s*\)/.test(prose)) {
+      errors.push(`${file}: 存在空链接目标`);
+    }
+
+    for (const match of prose.matchAll(/!?\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+      const raw = (match[1] ?? '').replace(/^<|>$/g, '');
       if (!raw || /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(raw)) continue;
       const target = raw.split('#')[0]?.split('?')[0] ?? '';
       if (!target) continue;
       if (!existsSync(resolve(dirname(abs), target))) {
         errors.push(`${file}: 存在断链 (${raw})`);
+      }
+    }
+
+    const manualProse = stripHtmlComments(stripAutoBlock(prose));
+    for (const { label, regex } of PLACEHOLDER_PATTERNS) {
+      if (regex.test(manualProse)) {
+        errors.push(`${file}: 存在未清理的占位符 (${label})`);
       }
     }
   }
@@ -133,6 +203,18 @@ export function verifyOrgControlPlane(rootDir: string): string[] {
   if (existsSync(profileEnPath) && existsSync(profileZhPath)) {
     const enContent = readFileSync(profileEnPath, 'utf8');
     const zhContent = readFileSync(profileZhPath, 'utf8');
+
+    errors.push(...checkAutoMarkers('profile/README.md', enContent));
+    errors.push(...checkAutoMarkers('profile/README.zh-CN.md', zhContent));
+
+    const enH2 = extractH2Headings(enContent);
+    const zhH2 = extractH2Headings(zhContent);
+    if (enH2.length === 0 || zhH2.length === 0 || enH2.length !== zhH2.length) {
+      errors.push(
+        `profile/README.md 与 profile/README.zh-CN.md 的 ## 二级标题数量不一致（en=${enH2.length}, zh=${zhH2.length}）`,
+      );
+    }
+
     const enUrls = extractOrgTrackerUrls(enContent);
     const zhUrls = extractOrgTrackerUrls(zhContent);
 
