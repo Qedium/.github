@@ -58,7 +58,7 @@ _本区块由两仓 Discussions 与 Issues 自动刷新；问答、提案、翻�
 
 ## 赞助与合作
 
-我们的开源核心永久免费，服务于“数学平权”的初衷；赞助与机构合作用于覆盖 CDN 带宽、CI 算力与持续研发维护。
+我们的开源核心永久免费，服务于“数学平权”的初衷；赞助与机构合作用于支持项目的持续研发与长期维护。
 
 - **开源赞助**：[Ko-fi（USD / PayPal）](https://ko-fi.com/androidpeople) · [爱发电（Afdian / CNY）](https://ifdian.net/a/androidpeople)
 - **科研资助、定制教学沙盒与形式化验证咨询**：[sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)
