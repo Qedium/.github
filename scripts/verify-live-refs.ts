@@ -3,7 +3,7 @@
  * Qedium 跨仓实时 README ↔ Discussions / Issues 联动核验门禁（零外部依赖，Node 24+ 原生运行）：
  *
  * 检查全部三仓公开入口文档（本地 Qedium/.github + 远端 Qedium/lean-init-ide@main +
- * 远端 Qedium/lean4-wasm@wasm64-v4.36.0）：
+ * 远端 Qedium/lean4-wasm@main）：
  * 1. 文档中引用的每一条 `github.com/Qedium/<repo>/(issues|discussions)/<N>` 链接必须真实存在且处于 OPEN 状态；
  * 2. `lean-init-ide/.github/ISSUE_TEMPLATE/config.yml` 登记的编号 Discussions + 路线图 #74 必须全部 OPEN，
  *    且在主仓双语 README / CONTRIBUTING 以及组织双语主页 `profile/README*.md` 均有对应入口；
@@ -80,8 +80,8 @@ export const REMOTE_AUDIT_DOCS: readonly RemoteDocSpec[] = [
   { repo: 'lean-init-ide', ref: 'main', path: 'CONTRIBUTING.en.md' },
   { repo: 'lean-init-ide', ref: 'main', path: 'AGENTS.md' },
   { repo: 'lean-init-ide', ref: 'main', path: '.github/ISSUE_TEMPLATE/config.yml' },
-  { repo: 'lean4-wasm', ref: 'wasm64-v4.36.0', path: 'README.md' },
-  { repo: 'lean4-wasm', ref: 'wasm64-v4.36.0', path: '.github/ISSUE_TEMPLATE/config.yml' },
+  { repo: 'lean4-wasm', ref: 'main', path: 'README.md' },
+  { repo: 'lean4-wasm', ref: 'main', path: '.github/ISSUE_TEMPLATE/config.yml' },
 ];
 
 const COVERAGE_DOC_IDS = [
