@@ -30,6 +30,11 @@ jobs:
       - name: Static gates
         run: pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run verify:docs && pnpm test
 
+      - name: Audit roadmap & Discussion checklist drift
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/sync-roadmap-drift.ts --check
+
       - name: Refresh auto-generated profile blocks
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
