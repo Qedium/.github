@@ -149,7 +149,7 @@ jobs:
           CHECKSUM_FILENAME: ${{ steps.meta.outputs.checksum_filename }}
         run: |
           set -euo pipefail
-          node - << 'EOF'
+          node -e '
             const crypto = require("node:crypto");
             const fs = require("node:fs");
             const path = require("node:path");
@@ -177,14 +177,14 @@ jobs:
                 const base = path.basename(candidate);
                 if (base === checksumName) continue;
                 if (matched.has(base) && matched.get(base) !== candidate) {
-                  throw new Error(`Duplicate asset basename "${base}": ${matched.get(base)} and ${candidate}`);
+                  throw new Error("Duplicate asset basename " + base + ": " + matched.get(base) + " and " + candidate);
                 }
                 matched.set(base, candidate);
               }
             }
 
             if (matched.size === 0) {
-              throw new Error(`No release asset files matched patterns ${JSON.stringify(patterns)} under ${stageDir}`);
+              throw new Error("No release asset files matched patterns " + JSON.stringify(patterns) + " under " + stageDir);
             }
 
             const checksumLines = [];
@@ -192,13 +192,13 @@ jobs:
               const dest = path.join(outDir, name);
               fs.copyFileSync(matched.get(name), dest);
               const digest = crypto.createHash("sha256").update(fs.readFileSync(dest)).digest("hex");
-              checksumLines.push(`${digest}  ${name}\n`);
+              checksumLines.push(digest + "  " + name + "\n");
             }
 
             fs.writeFileSync(path.join(outDir, checksumName), checksumLines.join(""), "utf8");
-            console.log(`Staged ${matched.size} asset(s) + ${checksumName}:`);
-            for (const line of checksumLines) console.log(`  ${line.trim()}`);
-EOF
+            console.log("Staged " + matched.size + " asset(s) + " + checksumName + ":");
+            for (const line of checksumLines) console.log("  " + line.trim());
+          '
 
           (
             cd release-assets
