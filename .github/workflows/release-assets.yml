@@ -1,0 +1,289 @@
+name: Reusable · Release Assets & SLSA Provenance
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag name (defaults to 'nightly' in nightly mode, or github.ref_name in semver mode)
+        required: false
+        type: string
+        default: ''
+      release_mode:
+        description: "Release track ('semver' for immutable v*.*.* releases, or 'nightly' for rolling pre-releases)"
+        required: false
+        type: string
+        default: 'semver'
+      prerelease:
+        description: "Mark the release as a pre-release (always true when release_mode is 'nightly')"
+        required: false
+        type: boolean
+        default: false
+      artifact_name:
+        description: Optional artifact name to download (empty downloads and merges all run artifacts)
+        required: false
+        type: string
+        default: ''
+      asset_glob:
+        description: Glob pattern(s) (newline- or comma-separated) relative to downloaded artifacts to publish
+        required: false
+        type: string
+        default: '*'
+      release_name:
+        description: Human-readable GitHub Release title (optional; auto-generated if empty)
+        required: false
+        type: string
+        default: ''
+      release_notes:
+        description: Optional custom Markdown release notes body
+        required: false
+        type: string
+        default: ''
+      generate_notes:
+        description: Whether to auto-generate release notes via GitHub API (used when release_notes is empty)
+        required: false
+        type: boolean
+        default: true
+      attest:
+        description: Whether to generate SLSA build provenance attestations for release assets
+        required: false
+        type: boolean
+        default: true
+      checksum_filename:
+        description: Deterministic SHA-256 checksum manifest filename
+        required: false
+        type: string
+        default: 'SHA256SUMS'
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  publish-release:
+    name: Stage, Attest & Publish Release Assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Validate release inputs & resolve metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_RELEASE_MODE: ${{ inputs.release_mode }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_RELEASE_NAME: ${{ inputs.release_name }}
+          INPUT_CHECKSUM_FILENAME: ${{ inputs.checksum_filename }}
+          GH_REF_NAME: ${{ github.ref_name }}
+          GH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mode="${INPUT_RELEASE_MODE}"
+          if [ "${mode}" != "semver" ] && [ "${mode}" != "nightly" ]; then
+            echo "::error::Unsupported release_mode '${mode}'. Expected 'semver' or 'nightly'." >&2
+            exit 1
+          fi
+
+          short_sha="${GH_SHA:0:7}"
+          tag="${INPUT_TAG}"
+          if [ -z "${tag}" ]; then
+            if [ "${mode}" = "nightly" ]; then
+              tag="nightly"
+            else
+              tag="${GH_REF_NAME}"
+            fi
+          fi
+
+          if [ -z "${tag}" ]; then
+            echo "::error::Resolved release tag is empty." >&2
+            exit 1
+          fi
+
+          if [ "${mode}" = "semver" ] && [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::SemVer release tag '${tag}' must match v<major>.<minor>.<patch>." >&2
+            exit 1
+          fi
+
+          is_prerelease="${INPUT_PRERELEASE}"
+          if [ "${mode}" = "nightly" ]; then
+            is_prerelease="true"
+          fi
+
+          release_name="${INPUT_RELEASE_NAME}"
+          if [ -z "${release_name}" ]; then
+            if [ "${mode}" = "nightly" ]; then
+              release_name="Nightly (${short_sha})"
+            else
+              release_name="${tag}"
+            fi
+          fi
+
+          checksum_file="${INPUT_CHECKSUM_FILENAME:-SHA256SUMS}"
+          if [[ "${checksum_file}" == *"/"* ]]; then
+            echo "::error::checksum_filename must be a basename without slashes: '${checksum_file}'." >&2
+            exit 1
+          fi
+
+          {
+            echo "tag=${tag}"
+            echo "release_mode=${mode}"
+            echo "is_prerelease=${is_prerelease}"
+            echo "release_name=${release_name}"
+            echo "checksum_filename=${checksum_file}"
+            echo "short_sha=${short_sha}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: release-stage
+          merge-multiple: true
+
+      - name: Stage release assets & generate deterministic SHA256SUMS
+        env:
+          INPUT_ASSET_GLOB: ${{ inputs.asset_glob }}
+          CHECKSUM_FILENAME: ${{ steps.meta.outputs.checksum_filename }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const crypto = require("node:crypto");
+            const fs = require("node:fs");
+            const path = require("node:path");
+
+            const stageDir = path.resolve("release-stage");
+            const outDir = path.resolve("release-assets");
+            const checksumName = process.env.CHECKSUM_FILENAME;
+            const rawGlobs = process.env.INPUT_ASSET_GLOB || "*";
+
+            fs.rmSync(outDir, { recursive: true, force: true });
+            fs.mkdirSync(outDir, { recursive: true });
+
+            const patterns = rawGlobs
+              .replaceAll(",", "\n")
+              .split(/\r?\n/)
+              .map((s) => s.trim())
+              .filter(Boolean);
+            if (patterns.length === 0) patterns.push("*");
+
+            const matched = new Map();
+            for (const pat of patterns) {
+              for (const entry of fs.globSync(pat, { cwd: stageDir }).sort()) {
+                const candidate = path.join(stageDir, entry);
+                if (!fs.statSync(candidate).isFile()) continue;
+                const base = path.basename(candidate);
+                if (base === checksumName) continue;
+                if (matched.has(base) && matched.get(base) !== candidate) {
+                  throw new Error("Duplicate asset basename " + base + ": " + matched.get(base) + " and " + candidate);
+                }
+                matched.set(base, candidate);
+              }
+            }
+
+            if (matched.size === 0) {
+              throw new Error("No release asset files matched patterns " + JSON.stringify(patterns) + " under " + stageDir);
+            }
+
+            const checksumLines = [];
+            for (const name of [...matched.keys()].sort()) {
+              const dest = path.join(outDir, name);
+              fs.copyFileSync(matched.get(name), dest);
+              const digest = crypto.createHash("sha256").update(fs.readFileSync(dest)).digest("hex");
+              checksumLines.push(digest + "  " + name + "\n");
+            }
+
+            fs.writeFileSync(path.join(outDir, checksumName), checksumLines.join(""), "utf8");
+            console.log("Staged " + matched.size + " asset(s) + " + checksumName + ":");
+            for (const line of checksumLines) console.log("  " + line.trim());
+          '
+
+          (
+            cd release-assets
+            sha256sum -c "${CHECKSUM_FILENAME}"
+          )
+
+      - name: Attest build provenance (SLSA)
+        if: ${{ inputs.attest && github.event_name != 'pull_request' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-assets/*
+
+      - name: Publish or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_MODE: ${{ steps.meta.outputs.release_mode }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          RELEASE_NAME: ${{ steps.meta.outputs.release_name }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          CHECKSUM_FILENAME: ${{ steps.meta.outputs.checksum_filename }}
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
+          INPUT_GENERATE_NOTES: ${{ inputs.generate_notes }}
+          GH_SHA: ${{ github.sha }}
+          GH_REF_TYPE: ${{ github.ref_type }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=(release-assets/*)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "::error::No staged release assets found in release-assets/." >&2
+            exit 1
+          fi
+
+          notes_file="$(mktemp)"
+          trap 'rm -f "${notes_file}"' EXIT
+
+          if [ -n "${INPUT_RELEASE_NOTES}" ]; then
+            printf '%s\n' "${INPUT_RELEASE_NOTES}" > "${notes_file}"
+          elif [ "${RELEASE_MODE}" = "nightly" ]; then
+            {
+              echo "Rolling nightly build from commit \`${SHORT_SHA}\` (\`${GH_SHA}\`)."
+              echo ""
+              echo "- Workflow run: https://github.com/${GH_REPOSITORY}/actions/runs/${GH_RUN_ID}"
+              echo "- Checksums: \`${CHECKSUM_FILENAME}\`"
+            } > "${notes_file}"
+          fi
+
+          if [ "${RELEASE_MODE}" = "nightly" ]; then
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              gh release upload "${TAG}" "${assets[@]}" --clobber
+              gh release edit "${TAG}" \
+                --title "${RELEASE_NAME}" \
+                --notes-file "${notes_file}" \
+                --prerelease \
+                --target "${GH_SHA}"
+            else
+              gh release create "${TAG}" "${assets[@]}" \
+                --title "${RELEASE_NAME}" \
+                --notes-file "${notes_file}" \
+                --prerelease \
+                --target "${GH_SHA}"
+            fi
+          else
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              echo "::error::SemVer release '${TAG}' already exists and is immutable." >&2
+              exit 1
+            fi
+
+            cmd=(gh release create "${TAG}" "${assets[@]}" --title "${RELEASE_NAME}" --target "${GH_SHA}")
+            if [ "${GH_REF_TYPE}" = "tag" ]; then
+              cmd+=(--verify-tag)
+            fi
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              cmd+=(--prerelease)
+            fi
+            if [ -s "${notes_file}" ]; then
+              cmd+=(--notes-file "${notes_file}")
+            elif [ "${INPUT_GENERATE_NOTES}" = "true" ]; then
+              cmd+=(--generate-notes)
+            else
+              cmd+=(--notes "Automated release for ${TAG}.")
+            fi
+
+            "${cmd[@]}"
+          fi

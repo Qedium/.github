@@ -1,0 +1,103 @@
+name: Reusable · PR Governance & Actionlint
+
+on:
+  workflow_call:
+    inputs:
+      control_plane_ref:
+        description: Git ref or 40-char SHA of Qedium/.github to load governance scripts from
+        required: false
+        type: string
+        default: main
+      node_version:
+        description: Node.js version (>= 24) for running native TypeScript governance scripts
+        required: false
+        type: string
+        default: '26'
+      check_pr_body:
+        description: Whether to run bilingual PR body gate (check-pr-body.ts)
+        required: false
+        type: boolean
+        default: true
+      check_actions_runtime:
+        description: Whether to enforce 40-char SHA pinning and Node 24+ actions (check-actions-runtime.ts)
+        required: false
+        type: boolean
+        default: true
+      validate_check_directives:
+        description: Whether to pre-validate Check/Done/Checklist Issue directives via dry-run --strict
+        required: false
+        type: boolean
+        default: true
+      run_actionlint:
+        description: Whether to run digest-pinned actionlint against caller repository workflows
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  governance:
+    name: PR Governance, Checklist Dry-Run & Actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Checkout Qedium governance scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Qedium/.github
+          ref: ${{ inputs.control_plane_ref }}
+          path: .qedium-control-plane
+          sparse-checkout: |
+            scripts/check-pr-body.ts
+            scripts/check-actions-runtime.ts
+            scripts/sync-issue-checklist.ts
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Validate bilingual PR body
+        if: inputs.check_pr_body && (github.event_name == 'pull_request' || github.event_name == 'pull_request_target')
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: node .qedium-control-plane/scripts/check-pr-body.ts
+
+      - name: Enforce 40-char SHA & Node 24+ Actions runtime
+        if: inputs.check_actions_runtime
+        run: node .qedium-control-plane/scripts/check-actions-runtime.ts
+
+      - name: Pre-validate Check/Done Issue checklist directives (dry-run --strict)
+        if: inputs.validate_check_directives && (github.event_name == 'pull_request' || github.event_name == 'pull_request_target')
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node .qedium-control-plane/scripts/sync-issue-checklist.ts --dry-run --strict
+
+      - name: Run digest-pinned actionlint on caller workflows
+        if: inputs.run_actionlint
+        run: |
+          set -euo pipefail
+          if [ ! -d ".github/workflows" ]; then
+            echo "No .github/workflows directory; skipping actionlint."
+            exit 0
+          fi
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/repo:ro" \
+            -w /repo \
+            rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
+            -color

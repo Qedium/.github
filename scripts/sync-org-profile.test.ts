@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_REPOS,
   END,
   MAX_TITLE_LENGTH,
   START,
+  discoverOrgRepos,
+  filterOrgRepos,
   mergeIssues,
   renderBlock,
   replaceBlock,
@@ -35,6 +38,28 @@ function discussion(overrides: Partial<OrgDiscussion> = {}): OrgDiscussion {
     ...overrides,
   };
 }
+
+describe('filterOrgRepos & discoverOrgRepos', () => {
+  it('excludes .github, private, archived, and disabled repos while including new public repos like lean-techcore', async () => {
+    const payload = [
+      { name: '.github', private: false, archived: false, disabled: false },
+      { name: 'lean-init-ide', private: false, archived: false, disabled: false },
+      { name: 'lean4-wasm', private: false, archived: false, disabled: false },
+      { name: 'lean-techcore', private: false, archived: false, disabled: false },
+      { name: 'legacy-archive', private: false, archived: true, disabled: false },
+      { name: 'internal-secret', private: true, archived: false, disabled: false },
+      { name: 'disabled-repo', private: false, archived: false, disabled: true },
+    ];
+
+    expect(filterOrgRepos(payload)).toEqual(['lean-init-ide', 'lean4-wasm', 'lean-techcore']);
+    await expect(discoverOrgRepos(false, async () => payload)).resolves.toEqual([
+      'lean-init-ide',
+      'lean4-wasm',
+      'lean-techcore',
+    ]);
+    await expect(discoverOrgRepos(true)).resolves.toEqual([...DEFAULT_REPOS]);
+  });
+});
 
 describe('sanitize', () => {
   it('collapses whitespace and escapes markdown brackets', () => {

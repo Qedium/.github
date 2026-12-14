@@ -5,8 +5,9 @@
  * Zero runtime dependencies; executed directly by Node's native type stripping
  * (`node scripts/sync-org-profile.ts`, Node >= 24, CI runs Node 26).
  *
- * Pulls open community Discussions from `Qedium/lean-init-ide` and open
- * `help wanted` / `i18n` Issues from both Qedium repositories, then refreshes
+ * Dynamically discovers all public non-archived Qedium repositories (excluding `.github`),
+ * pulls open community Discussions from `Qedium/lean-init-ide` and open
+ * `help wanted` / `i18n` Issues across discovered repositories, then refreshes
  * only the regions between `<!-- AUTO:START -->` and `<!-- AUTO:END -->` in
  * profile/README.md and profile/README.zh-CN.md.
  * Manual prose outside the markers is never touched, and files are only
@@ -28,7 +29,8 @@ import process from 'node:process';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const ORG = 'Qedium';
-export const REPOS = ['lean-init-ide', 'lean4-wasm'] as const;
+export const DEFAULT_REPOS = ['lean-init-ide', 'lean4-wasm'] as const;
+export const EXCLUDED_ORG_REPOS = new Set<string>(['.github']);
 export const DISCUSSION_REPO = 'lean-init-ide' as const;
 export const LABELS = ['help wanted', 'i18n'] as const;
 export const MAX_ITEMS = 6;
@@ -38,7 +40,7 @@ export const START = '<!-- AUTO:START -->';
 export const END = '<!-- AUTO:END -->';
 export const MAX_TITLE_LENGTH = 110;
 
-export type Repo = (typeof REPOS)[number];
+export type Repo = string;
 export type Label = (typeof LABELS)[number];
 export type Lang = 'en' | 'zh';
 
@@ -73,6 +75,13 @@ interface GhIssue {
   updated_at: string;
   pull_request?: unknown;
   labels?: Array<string | { name?: string }>;
+}
+
+interface GhOrgRepo {
+  name?: unknown;
+  private?: unknown;
+  archived?: unknown;
+  disabled?: unknown;
 }
 
 interface GhGraphQlDiscussionNode {
@@ -162,6 +171,28 @@ export function sanitize(text: string | null | undefined): string {
 function normalizeLabels(labels: readonly Label[]): Label[] {
   const unique = new Set(labels);
   return LABELS.filter((label) => unique.has(label));
+}
+
+/**
+ * Filter `/orgs/:org/repos` API payload to public, non-archived, non-disabled
+ * business repositories (excluding control-plane `.github`).
+ */
+export function filterOrgRepos(payload: unknown): string[] {
+  if (!Array.isArray(payload)) {
+    throw new Error(`/orgs/${ORG}/repos: expected an array response`);
+  }
+  const seen = new Set<string>();
+  const repos: string[] = [];
+  for (const item of payload as GhOrgRepo[]) {
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.name !== 'string') continue;
+    const name = item.name.trim();
+    if (!name || EXCLUDED_ORG_REPOS.has(name) || seen.has(name)) continue;
+    if (item.private === true || item.archived === true || item.disabled === true) continue;
+    seen.add(name);
+    repos.push(name);
+  }
+  return repos;
 }
 
 /**
@@ -275,8 +306,8 @@ export function renderBlock(
   lines.push('');
   lines.push(
     lang === 'en'
-      ? '_Refreshed automatically from GitHub Discussions & Issues across both repositories; use Discussions for Q&A, ideas, i18n & pedagogy, and Issues for actionable engineering work._'
-      : '_本区块由两仓 Discussions 与 Issues 自动刷新；问答、提案、翻译认领与教学反馈请走 Discussions，可由 PR 关闭的工程任务与缺陷走 Issues。_',
+      ? '_Refreshed automatically from GitHub Discussions & Issues across public Qedium repositories; use Discussions for Q&A, ideas, i18n & pedagogy, and Issues for actionable engineering work._'
+      : '_本区块由 Qedium 各公开仓库 Discussions 与 Issues 自动刷新；问答、提案、翻译认领与教学反馈请走 Discussions，可由 PR 关闭的工程任务与缺陷走 Issues。_',
   );
   lines.push(END);
   return lines.join('\n');
@@ -356,14 +387,36 @@ async function githubGraphQl<T>(
   return (await response.json()) as T;
 }
 
-export async function fetchIssues(offline: boolean): Promise<OrgIssue[]> {
+export async function discoverOrgRepos(
+  offline: boolean,
+  fetchReposPayload: () => Promise<unknown> = () =>
+    github(`/orgs/${ORG}/repos?type=public&per_page=100&sort=updated`),
+): Promise<string[]> {
+  if (offline) {
+    return [...DEFAULT_REPOS];
+  }
+  const payload = await fetchReposPayload();
+  const discovered = filterOrgRepos(payload);
+  if (discovered.length === 0) {
+    log('no public non-archived repos returned by GitHub API; falling back to DEFAULT_REPOS');
+    return [...DEFAULT_REPOS];
+  }
+  log(`discovered ${discovered.length} public repo(s): ${discovered.join(', ')}`);
+  return discovered;
+}
+
+export async function fetchIssues(
+  offline: boolean,
+  repos?: readonly string[],
+): Promise<OrgIssue[]> {
   if (offline) {
     log('offline mode: using deterministic sample issues');
     return [...SAMPLE_ISSUES];
   }
 
+  const targetRepos = repos ?? (await discoverOrgRepos(false));
   const groups: OrgIssue[][] = [];
-  for (const repo of REPOS) {
+  for (const repo of targetRepos) {
     for (const label of LABELS) {
       const query = new URLSearchParams({
         state: 'open',
