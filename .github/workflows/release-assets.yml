@@ -149,7 +149,7 @@ jobs:
           CHECKSUM_FILENAME: ${{ steps.meta.outputs.checksum_filename }}
         run: |
           set -euo pipefail
-          node -e '
+          node - << 'EOF'
             const crypto = require("node:crypto");
             const fs = require("node:fs");
             const path = require("node:path");
@@ -198,7 +198,7 @@ jobs:
             fs.writeFileSync(path.join(outDir, checksumName), checksumLines.join(""), "utf8");
             console.log(`Staged ${matched.size} asset(s) + ${checksumName}:`);
             for (const line of checksumLines) console.log(`  ${line.trim()}`);
-          '
+EOF
 
           (
             cd release-assets
