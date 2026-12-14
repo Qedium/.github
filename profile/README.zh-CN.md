@@ -51,7 +51,7 @@ flowchart LR
 - [lean-init-ide#128 — feat(curriculum): 27 课双语（54 页）与 11 挑战 + 12 层证明爬塔 Lean 4.36 真核体检与测试攻坚](https://github.com/Qedium/lean-init-ide/issues/128) · `help wanted`
 - [lean4-wasm#6 — \[Help Wanted\] Stabilize wasm64 Memory Management & Web Worker LSP Performance](https://github.com/Qedium/lean4-wasm/issues/6) · `help wanted`
 
-_本区块由两仓 Discussions 与 Issues 自动刷新；问答、提案、翻译认领与教学反馈请走 Discussions，可由 PR 关闭的工程任务与缺陷走 Issues。_
+_本区块由 Qedium 各公开仓库 Discussions 与 Issues 自动刷新；问答、提案、翻译认领与教学反馈请走 Discussions，可由 PR 关闭的工程任务与缺陷走 Issues。_
 <!-- AUTO:END -->
 
 欢迎直接认领上方的开放讨论或工程任务：教学反馈、题库共创与多语言翻译请走 **Discussions**，前端与课程改动请提交至 [`lean-init-ide`](https://github.com/Qedium/lean-init-ide)，WASM 运行时与 CI 改动请提交至 [`lean4-wasm`](https://github.com/Qedium/lean4-wasm)。详见[贡献指南](https://github.com/Qedium/.github/blob/main/CONTRIBUTING.md)与[社区支持](https://github.com/Qedium/.github/blob/main/SUPPORT.md)。
