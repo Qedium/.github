@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/node-pnpm
         with:
@@ -84,6 +86,8 @@ jobs:
         run: pnpm dlx sponsorkit@19
 
       - name: Commit and push when the wall changed
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if git diff --quiet -- sponsorkit/sponsors.svg sponsorkit/kofi-events.json; then
             echo "No sponsor changes; nothing to commit."
@@ -93,4 +97,5 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add sponsorkit/sponsors.svg sponsorkit/kofi-events.json
           git commit -m "chore: refresh sponsor wall [skip ci]"
-          git push
+          AUTH_HEADER="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" push
