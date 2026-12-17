@@ -10,9 +10,9 @@
 
 ## Execution Modes (Dynamic Routing, Per-Repo Domain Plugins & Full-House)
 
-- **Dynamic Routing Mode（动态路由模式，默认）**: The front-end **Dispatch Router** (`personas/00_dispatch_router.md`) inspects the target repository, diff surface, and Diátaxis quadrant, activates whichever critics concrete risk warrants alongside the 3 mandatory anchors (**no hardcoded headcount floor or cap**—a narrow change may activate 1 critic, while a multi-surface change may activate more), enforces co-activation pairs (`09`+`10`, `10`+`11`), and dispatches **Evidence Pre-flight Probes** ("No Data, No Mic").
+- **Dynamic Routing Mode（动态路由模式，默认）**: The front-end **Dispatch Router** (`personas/00_dispatch_router.md`) inspects the target repository, diff surface, and Diátaxis quadrant, activates whichever critics concrete risk warrants alongside the 3 mandatory anchors (**no hardcoded headcount floor or cap**—a narrow change may activate 1 critic, while a multi-surface change may activate more), enforces co-activation pairs (`08`+`18`, `09`+`10`, `09`+`17`, `10`+`11`), and dispatches **Evidence Pre-flight Probes** ("No Data, No Mic").
 - **Per-Repo Domain Plugin Roundtable（单仓领域插件圆桌）**: For focused repository-specific reviews, each Qedium repo mounts its domain-specific plugin critic(s) from [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md) on top of the org anchors (`00` Dispatch Router + `07` Fact-Checker + `01` Tavern Keeper), pairing with relevant org critics when cross-surface risk applies.
-- **Full-House Mode（全量模式，仅仓库主人显式触发）**: Reserved strictly for owner-triggered major milestones (`"全量模式"` / `"Full-House Mode"`). Activates **all 9 org critics** in parallel (all 12 org roles plus applicable repo domain plugins).
+- **Full-House Mode（全量模式，仅仓库主人显式触发）**: Reserved strictly for owner-triggered major milestones (`"全量模式"` / `"Full-House Mode"`). Activates **all 13 org critics** in parallel (all 16 Qedium org roles plus applicable repo domain plugins).
 - **Strict Blind Context Isolation & Zero-Quota Reporting**: Every activated critic runs in its own isolated context/subagent (1 persona = 1 subagent, never role-switching in a single context), reports every real defect backed by exact file/line or probe evidence with **no defect-count quota** (returning `LGTM` with verified paths/commands when clean), and gates release on a **binary Pass / Fail** check in [RUBRIC.md](RUBRIC.md).
 
 ## Diátaxis & Surface Routing for Qedium
@@ -33,12 +33,12 @@ Before opening a review thread, classify the target into one primary role so aud
 - [SOP.md](SOP.md) — Dynamic Routing vs. Full-House protocol, strict 1-persona-per-subagent blind critique, zero-quota evidence-grounded reporting, Evidence Pre-flight Gate ("No Data, No Mic"), locked GitHub Discussions archive, and boundary ledger rules.
 - [RUBRIC.md](RUBRIC.md) — Binary Pass / Fail release gate, Fact-Checker zero-veto policy, and qualitative review lenses (no 0–5 numerical scoring theater).
 - [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md) — 4-repo domain plugin registry (`lean-init-ide`, `lean4-wasm`, `lean-techcore`, `.github`) mounting repo-specific critics onto the org base anchors.
-- **12 Organization Roles (3 Mandatory Anchors + 9 Selectable Critics)**:
+- **16 Organization Roles (3 Mandatory Anchors + 13 Selectable Critics; IDs `12`–`16` reserved for cross-org systems/ABI/crypto/formal suites)**:
   - _Mandatory Anchors (3)_:
     - [00_dispatch_router.md](personas/00_dispatch_router.md) — Dispatch Router (Front-End Triage, Co-Activation & Probe Architect)
     - [01_tavern_keeper.md](personas/01_tavern_keeper.md) — Tavern Keeper (Lead Architect, Moderator & Escalation Holder)
     - [07_fact_checker.md](personas/07_fact_checker.md) — Fact-Checker (Zero-Hallucination Scribe)
-  - _Selectable Critic Pool (9)_:
+  - _Selectable Critic Pool (13)_:
     - [02_novice_reader.md](personas/02_novice_reader.md) — Math/CS Freshman Novice (Plain-Language Stress Tester)
     - [03_lean_mathlib_veteran.md](personas/03_lean_mathlib_veteran.md) — Lean 4 / Mathlib Veteran & Instructor (Domain Skeptic)
     - [04_wasm_frontend_integrator.md](personas/04_wasm_frontend_integrator.md) — Frontend / WebAssembly Integrator (Adoption & Self-Hosting Reviewer)
@@ -48,3 +48,7 @@ Before opening a review thread, classify the target into one primary role so aud
     - [09_browser_ux_resilience_critic.md](personas/09_browser_ux_resilience_critic.md) — Browser UX & Resilience Critic (Google/Web.dev, Real-User Friction & Fault Recovery)
     - [10_perf_hosting_benchmark_critic.md](personas/10_perf_hosting_benchmark_critic.md) — Zero-Cost Performance & Hosting Benchmark Critic ($0/mo Empirical Auditor)
     - [11_security_supply_chain_critic.md](personas/11_security_supply_chain_critic.md) — Security & Supply-Chain Critic (CSP/COOP/COEP, SRI/SHA, Edge & Actions Boundaries)
+    - [17_worker_lsp_storage_state_auditor.md](personas/17_worker_lsp_storage_state_auditor.md) — Worker, LSP & Storage State-Machine Auditor (Concurrency, Wasm64/32 Memory & OPFS/SW Durability)
+    - [18_code_architecture_debt_refactorer.md](personas/18_code_architecture_debt_refactorer.md) — Code Architecture & Tech-Debt Refactorer (God-File Splits, Coupling & Type Contracts)
+    - [19_i18n_ssg_editor_a11y_auditor.md](personas/19_i18n_ssg_editor_a11y_auditor.md) — i18n, SSG/SEO & Editor IME/A11y Auditor (Locale Splitting, SEO Parity & CJK/Unicode Input)
+    - [20_artifact_mirror_pipeline_auditor.md](personas/20_artifact_mirror_pipeline_auditor.md) — Cross-Repo Artifact & Mirror Pipeline Auditor (Toolchain Pins, Chunking & R2/ModelScope Parity)

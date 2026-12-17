@@ -1,6 +1,6 @@
 # Qedium Doc Tavern v4 — 4-Repo Domain Plugin Registry
 
-This registry defines the **per-repository domain plugin cards** for all four Qedium repositories. Instead of convening all 12 organization-wide roles on every domain-specific PR, each repository mounts its relevant domain-specific plugin critic(s) on top of the organization anchors (**Persona `00` Dispatch Router** + **Persona `07` Fact-Checker** + **Persona `01` Tavern Keeper**) according to concrete risk—with no hardcoded headcount floor or cap.
+This registry defines the **per-repository domain plugin cards** for all four Qedium repositories. Instead of convening all 16 organization-wide roles on every domain-specific PR, each repository mounts its relevant domain-specific plugin critic(s) on top of the organization anchors (**Persona `00` Dispatch Router** + **Persona `07` Fact-Checker** + **Persona `01` Tavern Keeper**) according to concrete risk—with no hardcoded headcount floor or cap.
 
 ## Base Mounting Contract
 
@@ -12,16 +12,16 @@ Every domain-plugin roundtable inherits the organization-wide Doc Tavern v4 guar
    - **[`01` Tavern Keeper](personas/01_tavern_keeper.md)** — synthesizes diff-ready directives, boundary ledgers, and binary Pass / Fail sign-off.
 2. **Mounted Domain Critics (Strict 1-Persona-Per-Context Blind Critique)**: Run blind critiques in parallel in isolated contexts (zero opening compliments; **zero defect-count quota**—report every genuine defect citing exact file/line references, repro steps, or measured outputs, or return `LGTM` with inspected paths/commands when clean).
 3. **No Data, No Mic**: Domain plugins may not enter Phase 1 until their required pre-flight probes complete and are summarized in Floor 0.
-4. **Escalation & Full-House Boundary**: If a cross-domain defect emerges, summon any additional specialist critic needed before finalizing. Reserve **Full-House Mode** (all 9 org critics + applicable plugins) strictly for owner-triggered major milestones (`"全量模式"` / `"Full-House Mode"`).
+4. **Escalation & Full-House Boundary**: If a cross-domain defect emerges, summon any additional specialist critic needed before finalizing. Reserve **Full-House Mode** (all 13 org critics + applicable plugins) strictly for owner-triggered major milestones (`"全量模式"` / `"Full-House Mode"`).
 
 ## Registry Summary
 
-| Repository                                                        | Mounted Domain Plugin Critic(s)                                          | Typical Org Co-Activation                       |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------- |
-| [`Qedium/lean-init-ide`](https://github.com/Qedium/lean-init-ide) | Pedagogy & NNG Interactive Curriculum Designer                           | `09` (Browser UX) / `10` (Zero-Cost Perf)       |
-| [`Qedium/lean4-wasm`](https://github.com/Qedium/lean4-wasm)       | Wasm/Memory64 Compiler Veteran + Artifact Chunking & Manifest Gatekeeper | `11` (Security/SRI) on release/permission diffs |
-| [`Qedium/lean-techcore`](https://github.com/Qedium/lean-techcore) | Lean 4 Kernel Purity & Axiom Auditor                                     | `03` (Lean Veteran) on API/classroom ergonomics |
-| [`Qedium/.github`](https://github.com/Qedium/.github)             | Org Control Plane & Supply-Chain Auditor                                 | `11` (Security & Supply-Chain)                  |
+| Repository                                                        | Mounted Domain Plugin Critic(s)                                          | Typical Org Co-Activation                               |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------- |
+| [`Qedium/lean-init-ide`](https://github.com/Qedium/lean-init-ide) | Pedagogy & NNG Interactive Curriculum Designer                           | `09` (UX) / `10` (Perf) / `17`–`19` (Runtime/Arch/i18n) |
+| [`Qedium/lean4-wasm`](https://github.com/Qedium/lean4-wasm)       | Wasm/Memory64 Compiler Veteran + Artifact Chunking & Manifest Gatekeeper | `11` (Security/SRI) / `20` (Artifact/Mirror Pipeline)   |
+| [`Qedium/lean-techcore`](https://github.com/Qedium/lean-techcore) | Lean 4 Kernel Purity & Axiom Auditor                                     | `03` (Lean Veteran) on API/classroom ergonomics         |
+| [`Qedium/.github`](https://github.com/Qedium/.github)             | Org Control Plane & Supply-Chain Auditor                                 | `11` (Security & Supply-Chain)                          |
 
 ---
 

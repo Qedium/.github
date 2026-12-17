@@ -4,9 +4,9 @@ This SOP governs adversarial documentation, governance, engineering entropy, bro
 
 ## 1. Execution Modes
 
-1. **Dynamic Routing Mode (Default)**: The **Dispatch Router** (`personas/00_dispatch_router.md`) inspects target type, changed file surfaces, and Diátaxis quadrant, activates whichever critics concrete risk warrants from the 9-critic org pool and [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md) (**no hardcoded headcount floor or cap**—a narrow change may activate 1 critic, while a multi-surface change may activate more; every activated critic must correspond to a concrete risk), enforces co-activation pairs (`09`+`10` and `10`+`11` where applicable), and dispatches required **Evidence Pre-flight Probes**. Mandatory anchors (`00`, `07`, `01`) are never benched.
+1. **Dynamic Routing Mode (Default)**: The **Dispatch Router** (`personas/00_dispatch_router.md`) inspects target type, changed file surfaces, and Diátaxis quadrant, activates whichever critics concrete risk warrants from the 13-critic org pool and [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md) (**no hardcoded headcount floor or cap**—a narrow change may activate 1 critic, while a multi-surface change may activate more; every activated critic must correspond to a concrete risk), enforces co-activation pairs (`08`+`18`, `09`+`10`, `09`+`17`, and `10`+`11` where applicable), and dispatches required **Evidence Pre-flight Probes**. Mandatory anchors (`00`, `07`, `01`) are never benched.
 2. **Per-Repo Domain Plugin Roundtable**: For focused single-repository reviews, mount the repository's domain-specific plugin critic(s) from [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md) on top of the org anchors (`00` Dispatch Router + `07` Fact-Checker + `01` Tavern Keeper), pairing with relevant org critics (`09`, `10`, `11`, `03`) whenever cross-surface risk applies.
-3. **Full-House Mode (Owner-Triggered Only)**: Activated **only** when the repository owner explicitly calls `"全量模式"` / `"Full-House Mode"`. Activates **all 9 org critics** in parallel (all 12 org roles plus applicable repo domain plugins).
+3. **Full-House Mode (Owner-Triggered Only)**: Activated **only** when the repository owner explicitly calls `"全量模式"` / `"Full-House Mode"`. Activates **all 13 org critics** in parallel (all 16 org roles plus applicable repo domain plugins).
 
 ## 2. Public Read-Only Thread Setup (Two-Layer Lock)
 
@@ -20,8 +20,8 @@ Each review opens one dedicated thread titled `[Doc Tavern] <repo>/<target> (<sh
 ### Floor 0 — Dispatch Manifest, Pre-flight Probes & Opening Brief (`00` + `01`)
 
 - **Execution Mode**: `Dynamic Routing` (default), `Per-Repo Domain Plugin`, or `Full-House (Owner-Triggered)`.
-- **Activation Manifest**: exact list of activated critics (risk-driven with no hardcoded cap in Dynamic Routing; repo plugins + paired org critics in Domain Plugin mode; all 9 org critics + applicable plugins in Full-House) and skipped critics with one-line rationale.
-- **Pre-flight Probe Summary ("No Data, No Mic")**: executed probe outputs required by `08–11` and active domain plugins (PSI JSON, Globalping latency, `curl -I` headers, Playwright screenshots/fault logs, `knip`/bundle stats, `pnpm audit`, `lake build` / `#print axioms`, manifest SHA-256 checks). Critics `08–11` and domain plugins may not enter Phase 1 without completed probe data.
+- **Activation Manifest**: exact list of activated critics (risk-driven with no hardcoded cap in Dynamic Routing; repo plugins + paired org critics in Domain Plugin mode; all 13 org critics + applicable plugins in Full-House) and skipped critics with one-line rationale.
+- **Pre-flight Probe Summary ("No Data, No Mic")**: executed probe outputs required by `08–11`, `17–20`, and active domain plugins (PSI JSON, Globalping latency, `curl -I` headers, Playwright screenshots/fault logs, `knip`/bundle stats, `pnpm audit`, `lake build` / `#print axioms`, manifest SHA-256 checks). Critics `08–11`, `17–20`, and domain plugins may not enter Phase 1 without completed probe data.
 - Target repository, exact file path(s) or deployed URL, baseline commit SHA, and assigned Diátaxis quadrant / surface.
 - Lock the thread immediately after posting Floor 0.
 
@@ -29,7 +29,7 @@ Each review opens one dedicated thread titled `[Doc Tavern] <repo>/<target> (<sh
 
 Run **only the activated critics** in parallel, each in its own **strictly isolated context / dedicated subagent** (**1 persona = 1 subagent**, never bundling multiple critics into one context or role-switching in a single conversation) without letting them see each other's drafts:
 
-- Eligible org pool: `02` Novice, `03` Lean/Mathlib Veteran, `04` Wasm Integrator, `05` HN Red Team, `06` Meta-Governance, `08` Engineering Entropy & Deps, `09` Browser UX & Resilience, `10` Zero-Cost Perf & Hosting, `11` Security & Supply-Chain.
+- Eligible org pool: `02` Novice, `03` Lean/Mathlib Veteran, `04` Wasm Integrator, `05` HN Red Team, `06` Meta-Governance, `08` Engineering Entropy & Deps, `09` Browser UX & Resilience, `10` Zero-Cost Perf & Hosting, `11` Security & Supply-Chain, `17` Worker/LSP/Storage State-Machine, `18` Code Architecture & Tech-Debt, `19` i18n/SSG/Editor IME/A11y, `20` Cross-Repo Artifact & Mirror Pipeline.
 - Eligible repo plugins: see [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md).
 
 **Zero-quota evidence-grounded reporting rules**:
@@ -42,7 +42,7 @@ Run **only the activated critics** in parallel, each in its own **strictly isola
 
 The Fact-Checker (`personas/07_fact_checker.md`) verifies every disputed claim against live repository files, manifests, executed test/CLI outputs, probe JSON/screenshots, and GitHub Issue/Discussion state, assigning exactly one tag:
 
-- `[Verified Fact]` | `[Unshipped Promise]` | `[Doc Drift]` | `[Overclaim]` | `[CI/Test/Code Bloat]` | `[UX/Resilience Defect]` | `[Perf Bottleneck]` | `[Security Gap]`
+- `[Verified Fact]` | `[Unshipped Promise]` | `[Doc Drift]` | `[Overclaim]` | `[CI/Test/Code Bloat]` | `[UX/Resilience Defect]` | `[Perf Bottleneck]` | `[Security Gap]` | `[Concurrency/Storage Race]` | `[Architecture/Coupling Debt]` | `[i18n/SSG/A11y Gap]` | `[Pipeline/Pin Drift]`
 
 ### Phase 3: Roundtable Verdict & Boundary Ledger (`01` Tavern Keeper)
 
