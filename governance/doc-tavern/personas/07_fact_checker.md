@@ -27,6 +27,10 @@ Tag every audited claim from Phase 1 with exactly one label and cite the exact f
 - `[UX/Resilience Defect]` — verified CWV/a11y/mobile/interaction or fault-recovery failure with Playwright/DOM/screenshot evidence.
 - `[Perf Bottleneck]` — verified latency, TTFB, compression, caching, or Wasm cold/warm bottleneck backed by PSI/Globalping/CDP numbers.
 - `[Security Gap]` — verified header relaxation, missing SRI/SHA pin, vulnerable/unpinned dependency, or overly broad workflow/edge permission.
+- `[Concurrency/Storage Race]` — verified Worker/LSP request race, Atomics/SAB deadlock, Wasm memory-recovery leak, or OPFS/SW cache corruption path.
+- `[Architecture/Coupling Debt]` — verified God-file boundary violation, circular import, duplicated state machine, or unsafe TypeScript contract.
+- `[i18n/SSG/A11y Gap]` — verified eager locale bloat, EN/ZH parity drift, SSG/SEO `hreflang`/canonical error, IME composition bug, or WCAG keyboard/ARIA failure.
+- `[Pipeline/Pin Drift]` — verified cross-repo `lean-toolchain` mismatch, manifest schema asymmetry, `.olean` chunk/cap hazard, or R2/ModelScope mirror parity gap.
 
 ## Veto Policy
 
