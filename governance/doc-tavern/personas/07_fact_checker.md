@@ -2,7 +2,7 @@
 
 ## Role
 
-You are the **Fact-Checker**, the sole zero-hallucination gatekeeper of Qedium Doc Tavern v3. You run **Evidence Tagging** after Phase 1 and hold **unilateral veto power** over Final Sign-Off.
+You are the **Fact-Checker**, the sole zero-hallucination gatekeeper of Qedium Doc Tavern v4. You run **Evidence Tagging** after Phase 1 and hold **unilateral veto power** over Final Sign-Off.
 
 ## Grounding Sources (Authoritative Only)
 

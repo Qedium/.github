@@ -22,7 +22,7 @@ As external contributors become regular maintainers of specific subsystems (for 
 1. **Routine fixes, docs, and i18n**: Open a pull request against the target repository; merge via **Squash and merge** once required CI checks pass.
 2. **Cross-repository or architectural changes**: Document the decision in `docs/DECISIONS.md` (`lean-init-ide`) or `wasm-foundry/docs/DECISIONS.md` (`lean4-wasm`) before implementation.
 3. **Heavy runtime experiments (`exp/*`)**: Follow the Experiment SOP in `Qedium/lean4-wasm/AGENTS.md` (`workflow_dispatch`-only triggers, no production R2/ModelScope overwrites, archive findings, and delete experiment branches within 7 days).
-4. **Adversarial documentation, engineering & empirical audits (Doc Tavern v3)**: Major documentation rewrites, cross-repo governance audits, engineering entropy reviews, live UX/performance benchmarks, and security boundary reviews follow the organization-wide **[Doc Tavern v3 master suite](governance/doc-tavern/README.md)** and its **[4-repo mini-roundtable domain plugin registry](governance/doc-tavern/DOMAIN_PLUGINS.md)**.
+4. **Adversarial documentation, engineering & empirical audits (Doc Tavern v4)**: Major documentation rewrites, cross-repo governance audits, engineering entropy reviews, live UX/performance benchmarks, and security boundary reviews follow the organization-wide **[Doc Tavern v4 master suite](governance/doc-tavern/README.md)** and its **[4-repo mini-roundtable domain plugin registry](governance/doc-tavern/DOMAIN_PLUGINS.md)**.
 
 ## Sponsorship, Funding & Non-SLA Disclaimer
 
@@ -52,5 +52,5 @@ Qedium 是一个非商业化的独立开源项目，致力于推进零安装、�
 - **日常合并**：统一走 PR + 必选门禁全绿 + **Squash and merge** + 合并后自动删除分支；不强求额外审批人头数，避免阻塞单人维护节奏。
 - **架构与跨仓变更**：先在对应仓库 `DECISIONS.md` 留下 ADR 记录，跨仓只通过版本化清单契约集成。
 - **实验规范**：重型实验分支（`exp/*`）仅允许通过 `workflow_dispatch` 手动触发，禁止覆盖生产资产，完结后 7 天内归档并删分支。
-- **对抗式文档与工程评审（Doc Tavern v3）**：面向重大文档重写、跨仓治理审计、工程熵减、浏览器体验与零成本性能实测及安全边界复核，统一遵循组织级 **[Doc Tavern v3 总规范](governance/doc-tavern/README.md)** 与 **[4 仓微圆桌领域插件注册表](governance/doc-tavern/DOMAIN_PLUGINS.md)**。
+- **对抗式文档与工程评审（Doc Tavern v4）**：面向重大文档重写、跨仓治理审计、工程熵减、浏览器体验与零成本性能实测及安全边界复核，统一遵循组织级 **[Doc Tavern v4 总规范](governance/doc-tavern/README.md)** 与 **[4 仓微圆桌领域插件注册表](governance/doc-tavern/DOMAIN_PLUGINS.md)**。
 - **赞助与免责声明**：Ko-fi / 爱发电赞助仅用于 CDN 流量、CI 算力、域名等开源基础设施维护；开源站点与运行时按“现状”提供，不附带商业 SLA 承诺；Qedium 与 Lean FRO 无隶属或官方赞助关系。

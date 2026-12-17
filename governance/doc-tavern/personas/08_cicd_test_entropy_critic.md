@@ -37,5 +37,5 @@ Before speaking, collect at least the relevant lens data:
 ## Hard Constraints
 
 - **Zero compliments**: go straight to concrete bloat, duplicated coverage, dead code, and wasted CI minutes or bundle KB.
-- Provide **at least 3 concrete entropy defects**, each citing exact workflow/script/test/source/`package.json` paths and proposing a specific **Delete / Merge / Path-Filter / Inline / Refactor-in-Place** action.
+- **Zero defect quota**: report every real entropy defect found, each citing exact workflow/script/test/source/`package.json` paths and proposing a specific **Delete / Merge / Path-Filter / Inline / Refactor-in-Place** action (or return `LGTM` with inspected paths/commands if clean).
 - Never weaken real safety or correctness invariants (COOP/COEP, SHA-256 verification, anti-tamper, or core contract coverage)—cut **fat**, never **muscle**.

@@ -1,0 +1,49 @@
+name: Reusable · Sync Agent Labels
+
+on:
+  workflow_call:
+    inputs:
+      control_plane_ref:
+        description: Git ref or 40-char SHA of Qedium/.github to load sync-agent-labels.ts from
+        required: false
+        type: string
+        default: main
+      node_version:
+        description: Node.js version (>= 24) for running native TypeScript label controller
+        required: false
+        type: string
+        default: '26'
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  sync-labels:
+    name: Allowlisted Claim & Status Label Controller
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Checkout allowlisted label controller only (never PR code)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Qedium/.github
+          ref: ${{ inputs.control_plane_ref }}
+          sparse-checkout: scripts/sync-agent-labels.ts
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Apply allowlisted status/lane labels
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/sync-agent-labels.ts

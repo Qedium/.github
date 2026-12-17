@@ -1,0 +1,116 @@
+name: Reusable · Zero-Checkout PR Summary Comment & Labels
+
+on:
+  workflow_call:
+    inputs:
+      workflow_run_id:
+        description: Source workflow_run.id holding the untrusted PR summary artifact
+        required: true
+        type: number
+      artifact_name:
+        description: Uploaded artifact name containing PR number, summary markdown, and diff report
+        required: false
+        type: string
+        default: pr-diff-report
+      pr_number_file:
+        description: Relative filename inside artifact holding the integer PR number
+        required: false
+        type: string
+        default: pr_number.txt
+      summary_file:
+        description: Relative filename inside artifact holding the sticky PR summary markdown
+        required: false
+        type: string
+        default: pr-summary.md
+      report_file:
+        description: Relative filename inside artifact holding pr-diff-report.json
+        required: false
+        type: string
+        default: pr-diff-report.json
+      marker:
+        description: Required HTML comment marker for sticky comment deduplication and validation
+        required: false
+        type: string
+        default: '<!-- qedium-pr-summary -->'
+      allowed-labels:
+        description: Comma-separated allowlist of review:* and impact:* labels permitted to be synced
+        required: false
+        type: string
+        default: 'review:fast,review:standard,review:deep,impact:runtime,impact:tcb,impact:curriculum,impact:spec'
+      exclusive-prefix:
+        description: Label prefix enforcing mutual exclusivity (at most one active label with this prefix)
+        required: false
+        type: string
+        default: 'review:'
+      control_plane_ref:
+        description: Git ref or 40-char SHA of Qedium/.github to load upsert-pr-summary.ts from
+        required: false
+        type: string
+        default: main
+      node_version:
+        description: Node.js version (>= 24) for running native TypeScript script
+        required: false
+        type: string
+        default: '26'
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  actions: read
+
+jobs:
+  upsert-pr-comment:
+    name: Upsert Sticky PR Summary Comment & Managed Labels
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      actions: read
+    steps:
+      - name: Checkout trusted control-plane scripts only (never PR code)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Qedium/.github
+          ref: ${{ inputs.control_plane_ref }}
+          path: .qedium-control-plane
+          sparse-checkout: |
+            scripts/sync-agent-labels.ts
+            scripts/upsert-pr-summary.ts
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Download PR diff report artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: pr-diff-report
+          run-id: ${{ inputs.workflow_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate artifact, upsert sticky PR comment, and sync allowlisted labels
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER_FILE: ${{ inputs.pr_number_file }}
+          SUMMARY_FILE: ${{ inputs.summary_file }}
+          REPORT_FILE: ${{ inputs.report_file }}
+          SUMMARY_MARKER: ${{ inputs.marker }}
+          ALLOWED_LABELS: ${{ inputs.allowed-labels }}
+          EXCLUSIVE_PREFIX: ${{ inputs.exclusive-prefix }}
+        run: |
+          set -euo pipefail
+          node .qedium-control-plane/scripts/upsert-pr-summary.ts \
+            --artifact-dir pr-diff-report \
+            --pr-number-file "${PR_NUMBER_FILE}" \
+            --summary-file "${SUMMARY_FILE}" \
+            --report-file "${REPORT_FILE}" \
+            --marker "${SUMMARY_MARKER}" \
+            --allowed-labels "${ALLOWED_LABELS}" \
+            --exclusive-prefix "${EXCLUSIVE_PREFIX}"

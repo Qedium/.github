@@ -1,18 +1,19 @@
-# Qedium Doc Tavern (v3) — Organization-Wide Adversarial Governance & Empirical Audit Suite
+# Qedium Doc Tavern (v4) — Organization-Wide Adversarial Governance & Empirical Audit Suite
 
-**Canonical org-level master suite**: This directory (`Qedium/.github/governance/doc-tavern/`) is the single canonical source of truth for **Doc Tavern v3** across all four Qedium repositories ([`Qedium/lean-init-ide`](https://github.com/Qedium/lean-init-ide), [`Qedium/lean4-wasm`](https://github.com/Qedium/lean4-wasm), [`Qedium/lean-techcore`](https://github.com/Qedium/lean-techcore), and [`Qedium/.github`](https://github.com/Qedium/.github)).
+**Canonical org-level master suite**: This directory (`Qedium/.github/governance/doc-tavern/`) is the single canonical source of truth for **Doc Tavern v4** across all four Qedium repositories ([`Qedium/lean-init-ide`](https://github.com/Qedium/lean-init-ide), [`Qedium/lean4-wasm`](https://github.com/Qedium/lean4-wasm), [`Qedium/lean-techcore`](https://github.com/Qedium/lean-techcore), and [`Qedium/.github`](https://github.com/Qedium/.github)).
 
-**Read this when**: auditing Qedium documentation (`README.md`, `README.zh-CN.md`, guides, specs), cross-repo governance alignment, CI/CD & test/code entropy, real-browser UX & resilience, $0/month hosting performance, web/Actions security boundaries, or running a per-repo 3–4 person mini-roundtable via [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md).
+**Read this when**: auditing Qedium documentation (`README.md`, `README.zh-CN.md`, guides, specs), cross-repo governance alignment, CI/CD & test/code entropy, real-browser UX & resilience, $0/month hosting performance, web/Actions security boundaries, or running a per-repo domain-plugin roundtable via [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md).
 
 **Single source of truth**: runtime manifests live in [lean4-runtime.json](https://github.com/Qedium/lean-init-ide/blob/main/config/lean4-runtime.json) and [lean4-wasm64-runtime.json](https://github.com/Qedium/lean-init-ide/blob/main/config/lean4-wasm64-runtime.json); compiler builds live in [Qedium/lean4-wasm](https://github.com/Qedium/lean4-wasm); kernel-pure Lean libraries live in [Qedium/lean-techcore](https://github.com/Qedium/lean-techcore); public review archives live in [Doc Tavern（文档酒馆）](https://github.com/Qedium/lean-init-ide/discussions/categories/doc-tavern-文档酒馆).
 
 **Maintenance boundary**: deterministic CI (`pnpm run verify:docs`, `pnpm run verify:manifest`, `pnpm run format:check`, `lake build`) enforces mechanical truth on every PR. Doc Tavern runs on demand (or for periodic live-site empirical audits) and archives its reasoning in locked Discussions—external web scanners (PSI, Globalping) never block per-commit PR CI.
 
-## Execution Modes (Dynamic Routing, Per-Repo Mini-Roundtable & Full-House)
+## Execution Modes (Dynamic Routing, Per-Repo Domain Plugins & Full-House)
 
-- **Dynamic Routing Mode（动态路由模式，默认）**: The front-end **Dispatch Router** (`personas/00_dispatch_router.md`) inspects the target repository, diff surface, and Diátaxis quadrant, activates **2–4 relevant critics** alongside the 3 mandatory anchors, enforces co-activation pairs (`09`+`10`, `10`+`11`), and dispatches **Evidence Pre-flight Probes** ("No Data, No Mic").
-- **Per-Repo Mini-Roundtable（单仓插件微圆桌）**: For focused repository-specific reviews, each Qedium repo mounts **1–2 domain-specific plugin critics** from [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md) on top of the org base (`00` Dispatch Router + `07` Fact-Checker) for a lean 3–4 person roundtable.
-- **Full-House Mode（全量模式，仅仓库主人显式触发）**: Reserved strictly for owner-triggered major milestones (`"全量模式"` / `"Full-House Mode"`). Activates **all 9 critics** in parallel (all 12 roles).
+- **Dynamic Routing Mode（动态路由模式，默认）**: The front-end **Dispatch Router** (`personas/00_dispatch_router.md`) inspects the target repository, diff surface, and Diátaxis quadrant, activates whichever critics concrete risk warrants alongside the 3 mandatory anchors (**no hardcoded headcount floor or cap**—a narrow change may activate 1 critic, while a multi-surface change may activate more), enforces co-activation pairs (`09`+`10`, `10`+`11`), and dispatches **Evidence Pre-flight Probes** ("No Data, No Mic").
+- **Per-Repo Domain Plugin Roundtable（单仓领域插件圆桌）**: For focused repository-specific reviews, each Qedium repo mounts its domain-specific plugin critic(s) from [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md) on top of the org anchors (`00` Dispatch Router + `07` Fact-Checker + `01` Tavern Keeper), pairing with relevant org critics when cross-surface risk applies.
+- **Full-House Mode（全量模式，仅仓库主人显式触发）**: Reserved strictly for owner-triggered major milestones (`"全量模式"` / `"Full-House Mode"`). Activates **all 9 org critics** in parallel (all 12 org roles plus applicable repo domain plugins).
+- **Strict Blind Context Isolation & Zero-Quota Reporting**: Every activated critic runs in its own isolated context/subagent (1 persona = 1 subagent, never role-switching in a single context), reports every real defect backed by exact file/line or probe evidence with **no defect-count quota** (returning `LGTM` with verified paths/commands when clean), and gates release on a **binary Pass / Fail** check in [RUBRIC.md](RUBRIC.md).
 
 ## Diátaxis & Surface Routing for Qedium
 
@@ -29,13 +30,13 @@ Before opening a review thread, classify the target into one primary role so aud
 
 ## Suite Contents
 
-- [SOP.md](SOP.md) — Dynamic Routing vs. Full-House protocol, Evidence Pre-flight Gate ("No Data, No Mic"), locked GitHub Discussions archive, 1-slot Escalation Hook, and boundary ledger rules.
-- [RUBRIC.md](RUBRIC.md) — 5 core + 4 conditional dimension scoring gate (0–5) and Fact-Checker zero-veto policy.
-- [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md) — 4-repo mini-roundtable plugin registry (`lean-init-ide`, `lean4-wasm`, `lean-techcore`, `.github`) mounting 1–2 repo-specific critics onto the `00` + `07` org base.
-- **12 Specialized Roles (3 Mandatory Anchors + 9 Selectable Critics)**:
+- [SOP.md](SOP.md) — Dynamic Routing vs. Full-House protocol, strict 1-persona-per-subagent blind critique, zero-quota evidence-grounded reporting, Evidence Pre-flight Gate ("No Data, No Mic"), locked GitHub Discussions archive, and boundary ledger rules.
+- [RUBRIC.md](RUBRIC.md) — Binary Pass / Fail release gate, Fact-Checker zero-veto policy, and qualitative review lenses (no 0–5 numerical scoring theater).
+- [DOMAIN_PLUGINS.md](DOMAIN_PLUGINS.md) — 4-repo domain plugin registry (`lean-init-ide`, `lean4-wasm`, `lean-techcore`, `.github`) mounting repo-specific critics onto the org base anchors.
+- **12 Organization Roles (3 Mandatory Anchors + 9 Selectable Critics)**:
   - _Mandatory Anchors (3)_:
     - [00_dispatch_router.md](personas/00_dispatch_router.md) — Dispatch Router (Front-End Triage, Co-Activation & Probe Architect)
-    - [01_tavern_keeper.md](personas/01_tavern_keeper.md) — Tavern Keeper (Lead Architect, Moderator & 1-Slot Escalation Holder)
+    - [01_tavern_keeper.md](personas/01_tavern_keeper.md) — Tavern Keeper (Lead Architect, Moderator & Escalation Holder)
     - [07_fact_checker.md](personas/07_fact_checker.md) — Fact-Checker (Zero-Hallucination Scribe)
   - _Selectable Critic Pool (9)_:
     - [02_novice_reader.md](personas/02_novice_reader.md) — Math/CS Freshman Novice (Plain-Language Stress Tester)

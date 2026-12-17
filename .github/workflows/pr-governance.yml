@@ -74,6 +74,7 @@ jobs:
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: node .qedium-control-plane/scripts/check-pr-body.ts
 
       - name: Enforce 40-char SHA & Node 24+ Actions runtime
