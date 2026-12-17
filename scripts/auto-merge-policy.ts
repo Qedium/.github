@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Fail-closed eligibility policy for automatically enabling GitHub squash auto-merge
- * on low-risk, same-repo agent PRs (Node 24+ native TypeScript, zero external dependencies).
+ * Fail-closed eligibility policy for automatically enabling (or revoking) GitHub squash
+ * auto-merge on low-risk, same-repo agent PRs (Node 24+ native TypeScript, zero external dependencies).
  *
  * Security & governance invariants:
  * 1. Never auto-merge fork/cross-repository PRs or draft PRs.
@@ -12,6 +12,9 @@
  *    (`Closes #N` / `Fixes #N` / `Resolves #N`) carrying `agent:ready` (unless the PR
  *    explicitly carries `human:fast-track`), and block if any closing issue carries
  *    `human:architecture` or `status:blocked`.
+ * 5. If auto-merge is already enabled when a PR becomes ineligible (for example, after
+ *    `pr-diff-comment.yml` applies `review:deep` or `impact:tcb`), return `action: 'disable'`
+ *    so the workflow revokes auto-merge immediately.
  */
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -43,6 +46,8 @@ export const ISSUE_BLOCKER_LABELS: ReadonlySet<string> = new Set([
 export const READY_LABEL = 'agent:ready';
 export const FAST_TRACK_LABEL = 'human:fast-track';
 
+export type AutoMergeAction = 'enable' | 'disable' | 'noop';
+
 export interface LinkedIssueSnapshot {
   readonly number: number;
   readonly labels: readonly string[];
@@ -60,6 +65,7 @@ export interface AutoMergeInput {
 }
 
 export interface AutoMergeDecision {
+  readonly action: AutoMergeAction;
   readonly enable: boolean;
   readonly reason: string;
   readonly blockers: readonly string[];
@@ -78,15 +84,16 @@ export function parseClosingIssueNumbers(body: string): number[] {
 
 const normalize = (value: string): string => value.trim().toLowerCase();
 
-export function evaluateAutoMerge(input: AutoMergeInput): AutoMergeDecision {
-  if (input.autoMergeEnabled) {
-    return { enable: false, reason: 'already-enabled', blockers: [] };
-  }
+function checkEligibility(input: AutoMergeInput): {
+  readonly eligible: boolean;
+  readonly reason: string;
+  readonly blockers: readonly string[];
+} {
   if (input.isCrossRepository) {
-    return { enable: false, reason: 'cross-repository-pr', blockers: ['cross-repository'] };
+    return { eligible: false, reason: 'cross-repository-pr', blockers: ['cross-repository'] };
   }
   if (input.isDraft) {
-    return { enable: false, reason: 'draft-pr', blockers: ['draft'] };
+    return { eligible: false, reason: 'draft-pr', blockers: ['draft'] };
   }
 
   const headRef = input.headRefName.trim();
@@ -94,7 +101,7 @@ export function evaluateAutoMerge(input: AutoMergeInput): AutoMergeDecision {
   const branchAllowed = prefixes.some((prefix) => headRef.startsWith(prefix));
   if (!headRef || !branchAllowed || headRef.startsWith('exp/')) {
     return {
-      enable: false,
+      eligible: false,
       reason: `branch-not-allowlisted:${headRef || '(empty)'}`,
       blockers: ['branch'],
     };
@@ -117,7 +124,7 @@ export function evaluateAutoMerge(input: AutoMergeInput): AutoMergeDecision {
 
   if (blockers.length > 0) {
     return {
-      enable: false,
+      eligible: false,
       reason: `blocked:${blockers.join(',')}`,
       blockers,
     };
@@ -130,14 +137,32 @@ export function evaluateAutoMerge(input: AutoMergeInput): AutoMergeDecision {
     );
     if (!hasReadyIssue) {
       return {
-        enable: false,
+        eligible: false,
         reason: 'missing-agent-ready-issue',
         blockers: ['missing-agent-ready-issue'],
       };
     }
   }
 
-  return { enable: true, reason: 'eligible', blockers: [] };
+  return { eligible: true, reason: 'eligible', blockers: [] };
+}
+
+export function evaluateAutoMerge(input: AutoMergeInput): AutoMergeDecision {
+  const result = checkEligibility(input);
+  if (!result.eligible) {
+    return {
+      action: input.autoMergeEnabled ? 'disable' : 'noop',
+      enable: false,
+      reason: result.reason,
+      blockers: result.blockers,
+    };
+  }
+
+  if (input.autoMergeEnabled) {
+    return { action: 'noop', enable: false, reason: 'already-enabled', blockers: [] };
+  }
+
+  return { action: 'enable', enable: true, reason: 'eligible', blockers: [] };
 }
 
 function readStdinJson(): AutoMergeInput {

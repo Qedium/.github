@@ -24,6 +24,7 @@ describe('evaluateAutoMerge', () => {
 
   it('enables auto-merge for eligible same-repo agent:ready PRs', () => {
     expect(evaluateAutoMerge(base)).toEqual({
+      action: 'enable',
       enable: true,
       reason: 'eligible',
       blockers: [],
@@ -36,23 +37,83 @@ describe('evaluateAutoMerge', () => {
       prLabels: ['human:fast-track', 'review:fast'],
       linkedIssues: [],
     });
+    expect(result.action).toBe('enable');
     expect(result.enable).toBe(true);
   });
 
-  it('blocks fork, draft, already-enabled, and non-allowlisted branches', () => {
-    expect(evaluateAutoMerge({ ...base, autoMergeEnabled: true }).enable).toBe(false);
-    expect(evaluateAutoMerge({ ...base, isCrossRepository: true }).enable).toBe(false);
-    expect(evaluateAutoMerge({ ...base, isDraft: true }).enable).toBe(false);
-    expect(evaluateAutoMerge({ ...base, headRefName: 'exp/wasm64-try' }).enable).toBe(false);
-    expect(evaluateAutoMerge({ ...base, headRefName: 'random-branch' }).enable).toBe(false);
+  it('noops when already enabled and still eligible', () => {
+    expect(evaluateAutoMerge({ ...base, autoMergeEnabled: true })).toEqual({
+      action: 'noop',
+      enable: false,
+      reason: 'already-enabled',
+      blockers: [],
+    });
+  });
+
+  it('blocks fork, draft, and non-allowlisted branches', () => {
+    expect(evaluateAutoMerge({ ...base, isCrossRepository: true })).toMatchObject({
+      action: 'noop',
+      enable: false,
+    });
+    expect(evaluateAutoMerge({ ...base, isDraft: true })).toMatchObject({
+      action: 'noop',
+      enable: false,
+    });
+    expect(evaluateAutoMerge({ ...base, headRefName: 'exp/wasm64-try' })).toMatchObject({
+      action: 'noop',
+      enable: false,
+    });
+    expect(evaluateAutoMerge({ ...base, headRefName: 'random-branch' })).toMatchObject({
+      action: 'noop',
+      enable: false,
+    });
   });
 
   it('blocks PRs with review:deep, impact:tcb, human:architecture, or status:blocked', () => {
     for (const lbl of ['review:deep', 'impact:tcb', 'human:architecture', 'status:blocked']) {
       const res = evaluateAutoMerge({ ...base, prLabels: [lbl] });
+      expect(res.action).toBe('noop');
       expect(res.enable).toBe(false);
       expect(res.blockers).toContain(`pr-label:${lbl}`);
     }
+  });
+
+  it('revokes auto-merge when blocker labels appear after auto-merge was enabled', () => {
+    for (const lbl of ['review:deep', 'impact:tcb', 'human:architecture', 'status:blocked']) {
+      const res = evaluateAutoMerge({
+        ...base,
+        autoMergeEnabled: true,
+        prLabels: ['review:standard', lbl],
+      });
+      expect(res.action).toBe('disable');
+      expect(res.enable).toBe(false);
+      expect(res.blockers).toContain(`pr-label:${lbl}`);
+    }
+  });
+
+  it('revokes auto-merge when a linked issue gains a blocker label or PR becomes draft', () => {
+    expect(
+      evaluateAutoMerge({
+        ...base,
+        autoMergeEnabled: true,
+        linkedIssues: [{ number: 32, labels: ['agent:ready', 'human:architecture'] }],
+      }),
+    ).toMatchObject({
+      action: 'disable',
+      enable: false,
+      blockers: ['issue-#32:human:architecture'],
+    });
+    expect(
+      evaluateAutoMerge({
+        ...base,
+        autoMergeEnabled: true,
+        isDraft: true,
+      }),
+    ).toMatchObject({
+      action: 'disable',
+      enable: false,
+      reason: 'draft-pr',
+    });
   });
 
   it('blocks PRs whose linked issue carries human:architecture or status:blocked', () => {
@@ -60,6 +121,7 @@ describe('evaluateAutoMerge', () => {
       ...base,
       linkedIssues: [{ number: 32, labels: ['agent:ready', 'human:architecture'] }],
     });
+    expect(res.action).toBe('noop');
     expect(res.enable).toBe(false);
     expect(res.blockers).toContain('issue-#32:human:architecture');
   });
@@ -69,6 +131,7 @@ describe('evaluateAutoMerge', () => {
       ...base,
       linkedIssues: [{ number: 100, labels: ['bug'] }],
     });
+    expect(res.action).toBe('noop');
     expect(res.enable).toBe(false);
     expect(res.reason).toBe('missing-agent-ready-issue');
   });
