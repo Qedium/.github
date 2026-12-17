@@ -32,7 +32,7 @@ permissions:
 
 jobs:
   auto-merge:
-    name: Evaluate & Enable Squash Auto-Merge
+    name: Evaluate & Sync Squash Auto-Merge
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -53,7 +53,7 @@ jobs:
         with:
           node-version: ${{ inputs.node_version }}
 
-      - name: Evaluate eligibility and enable squash auto-merge
+      - name: Evaluate eligibility and sync squash auto-merge
         env:
           GH_TOKEN: ${{ secrets.auto_merge_token || github.token }}
           REPO: ${{ github.repository }}
@@ -109,10 +109,13 @@ jobs:
           decision="$(node scripts/auto-merge-policy.ts)"
           echo "Auto-merge decision for #${PR_NUMBER}: ${decision}"
 
-          enable="$(printf '%s' "$decision" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).enable ? "true" : "false");')"
-          if [ "$enable" = "true" ]; then
+          action="$(printf '%s' "$decision" | node -e 'const fs=require("node:fs"); const d=JSON.parse(fs.readFileSync(0,"utf8")); console.log(d.action ?? (d.enable ? "enable" : "noop"));')"
+          if [ "$action" = "enable" ]; then
             gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --squash
             echo "Enabled squash auto-merge on ${REPO}#${PR_NUMBER}."
+          elif [ "$action" = "disable" ]; then
+            gh pr merge "$PR_NUMBER" --repo "$REPO" --disable-auto
+            echo "Revoked auto-merge on ${REPO}#${PR_NUMBER}."
           else
-            echo "Auto-merge not enabled for ${REPO}#${PR_NUMBER}."
+            echo "No auto-merge change needed for ${REPO}#${PR_NUMBER}."
           fi
