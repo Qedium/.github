@@ -30,4 +30,4 @@ Before speaking, collect empirical measurements from **all 4 probe layers** (no 
 
 - **Never recommend paid tiers** or "free trials" that convert to metered billing.
 - **Never trade away `COOP/COEP` or security headers** for caching gains—coordinate with Persona `11` (Security) and Persona `09` (UX).
-- Provide **at least 3 data-backed findings** with exact measured numbers from the pre-flight probes.
+- **Zero defect quota**: report every real data-backed finding with exact measured numbers from the pre-flight probes (or return `LGTM` with measured baselines if within budget).

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluatePrBody } from './check-pr-body.ts';
+import { evaluatePrBody, FAST_TRACK_LABEL, parsePrLabels } from './check-pr-body.ts';
 
 describe('evaluatePrBody', () => {
   it('accepts bilingual top-placed collapsible Simplified Chinese + English Summary PR descriptions', () => {
@@ -88,5 +88,57 @@ describe('evaluatePrBody', () => {
       errors: [],
     });
     expect(evaluatePrBody({ body: '', author: 'renovate[bot]' }).skipped).toBe(true);
+  });
+
+  it('skips strict format checks when human:fast-track label is present', () => {
+    expect(
+      evaluatePrBody({
+        body: 'Quick hotfix.',
+        author: 'alice',
+        labels: [FAST_TRACK_LABEL],
+      }),
+    ).toEqual({
+      ok: true,
+      skipped: true,
+      errors: [],
+    });
+
+    expect(
+      evaluatePrBody({
+        body: '',
+        author: 'alice',
+        labels: ['review:fast', 'HUMAN:FAST-TRACK'],
+      }).skipped,
+    ).toBe(true);
+
+    const withoutFastTrack = evaluatePrBody({
+      body: 'Quick hotfix.',
+      author: 'alice',
+      labels: ['review:fast'],
+    });
+    expect(withoutFastTrack.ok).toBe(false);
+    expect(withoutFastTrack.skipped).toBeUndefined();
+  });
+
+  it('parses PR_LABELS_JSON and PR_LABELS environment variables', () => {
+    expect(
+      parsePrLabels({
+        PR_LABELS_JSON: JSON.stringify(['review:fast', 'human:fast-track']),
+      }),
+    ).toEqual(['review:fast', 'human:fast-track']);
+
+    expect(
+      parsePrLabels({
+        PR_LABELS_JSON: JSON.stringify([{ name: 'impact:runtime' }]),
+        PR_LABELS: 'human:fast-track, review:standard',
+      }),
+    ).toEqual(['impact:runtime', 'human:fast-track', 'review:standard']);
+
+    expect(
+      parsePrLabels({
+        PR_LABELS_JSON: 'not-valid-json',
+        PR_LABELS: 'human:fast-track\nreview:fast',
+      }),
+    ).toEqual(['human:fast-track', 'review:fast']);
   });
 });

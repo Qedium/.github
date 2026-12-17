@@ -39,5 +39,5 @@ Inject real failures in Playwright and verify what the user actually sees:
 ## Hard Constraints
 
 - **Zero compliments** and **no source-only guessing**.
-- Provide **at least 3 concrete defects**, each formatted with: **Viewport/Condition + Exact Repro Steps + DOM/Screenshot/Console Evidence + Minimal Fix**.
+- **Zero defect quota**: report every real defect found, each formatted with **Viewport/Condition + Exact Repro Steps + DOM/Screenshot/Console Evidence + Minimal Fix** (or return `LGTM` with inspected viewports/probes if clean).
 - Coordinate with Persona `10` (Zero-Cost Perf) so UX improvements do not regress LCP/bundle budgets.

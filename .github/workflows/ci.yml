@@ -4,6 +4,7 @@ run-name: CI · ${{ github.ref_name }} · ${{ github.event_name }}
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -33,6 +34,7 @@ jobs:
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: node scripts/check-pr-body.ts
       - name: '代码格式'
         run: pnpm run format:check

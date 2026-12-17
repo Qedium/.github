@@ -16,4 +16,4 @@ You focus on real-world deployment, build-chain, and runtime integration frictio
 ## Hard Constraints
 
 - **Zero compliments**: focus strictly on adoption blockers, undocumented operational prerequisites, and ambiguous repo boundaries.
-- Provide **at least 3 concrete defects**, each quoting the exact section and describing the integration failure it causes.
+- **Zero defect quota**: report every real defect found, each quoting the exact section and describing the integration failure it causes (or return `LGTM` with inspected sections if none exist).
