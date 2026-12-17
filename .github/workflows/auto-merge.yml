@@ -1,0 +1,118 @@
+name: Reusable · Auto-Merge Eligible Agent PRs
+
+on:
+  workflow_call:
+    inputs:
+      pr_number:
+        description: Pull request number to evaluate for auto-merge
+        required: true
+        type: string
+      control_plane_ref:
+        description: 40-char SHA or ref of Qedium/.github to load auto-merge-policy.ts from
+        required: false
+        type: string
+        default: main
+      node_version:
+        description: Node.js version (>= 24)
+        required: false
+        type: string
+        default: '26'
+      require_ready_issue:
+        description: Require a closing issue with agent:ready (unless PR carries human:fast-track)
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      auto_merge_token:
+        description: Optional fine-grained token if org policy blocks GITHUB_TOKEN from enabling auto-merge
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  auto-merge:
+    name: Evaluate & Enable Squash Auto-Merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+    steps:
+      - name: Checkout policy script only (never PR code)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Qedium/.github
+          ref: ${{ inputs.control_plane_ref }}
+          sparse-checkout: scripts/auto-merge-policy.ts
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Evaluate eligibility and enable squash auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.auto_merge_token || github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          REQUIRE_READY: ${{ inputs.require_ready_issue }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "Invalid PR number: '${PR_NUMBER}'" >&2
+            exit 1
+          fi
+
+          pr_json="$(gh pr view "$PR_NUMBER" --repo "$REPO" \
+            --json headRefName,isCrossRepository,isDraft,autoMergeRequest,labels,body)"
+
+          PR_BODY="$(printf '%s' "$pr_json" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).body ?? "");')"
+          export PR_BODY
+          closing_json="$(node scripts/auto-merge-policy.ts --parse-closing-issues)"
+
+          linked_json="$(CLOSING="$closing_json" REPO="$REPO" node -e '
+            const { execFileSync } = require("node:child_process");
+            const nums = JSON.parse(process.env.CLOSING || "[]");
+            const repo = process.env.REPO;
+            const out = [];
+            for (const n of nums) {
+              try {
+                const raw = execFileSync("gh", ["api", "repos/" + repo + "/issues/" + n], { encoding: "utf8" });
+                const issue = JSON.parse(raw);
+                if (issue.pull_request) continue;
+                out.push({ number: n, labels: (issue.labels || []).map((l) => l.name) });
+              } catch {
+                // Skip inaccessible or deleted issue references
+              }
+            }
+            console.log(JSON.stringify(out));
+          ')"
+
+          AUTO_MERGE_INPUT_JSON="$(PR_JSON="$pr_json" LINKED="$linked_json" REQUIRE_READY="$REQUIRE_READY" node -e '
+            const pr = JSON.parse(process.env.PR_JSON);
+            const linkedIssues = JSON.parse(process.env.LINKED || "[]");
+            console.log(JSON.stringify({
+              headRefName: pr.headRefName || "",
+              isCrossRepository: Boolean(pr.isCrossRepository),
+              isDraft: Boolean(pr.isDraft),
+              autoMergeEnabled: Boolean(pr.autoMergeRequest),
+              prLabels: (pr.labels || []).map((l) => l.name),
+              linkedIssues,
+              requireReadyIssue: process.env.REQUIRE_READY !== "false",
+            }));
+          ')"
+          export AUTO_MERGE_INPUT_JSON
+
+          decision="$(node scripts/auto-merge-policy.ts)"
+          echo "Auto-merge decision for #${PR_NUMBER}: ${decision}"
+
+          enable="$(printf '%s' "$decision" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).enable ? "true" : "false");')"
+          if [ "$enable" = "true" ]; then
+            gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --squash
+            echo "Enabled squash auto-merge on ${REPO}#${PR_NUMBER}."
+          else
+            echo "Auto-merge not enabled for ${REPO}#${PR_NUMBER}."
+          fi
