@@ -1,0 +1,304 @@
+#!/usr/bin/env node
+/**
+ * Automated cross-repository SHA pin synchronization for Qedium.
+ *
+ * Resolves the latest `main` commit SHA of `Qedium/.github` and scans
+ * `.github/workflows/*.yml` across `lean-init-ide`, `lean4-wasm`, and
+ * `lean-techcore` for:
+ *   - `uses: Qedium/.github/.github/(workflows|actions)/...@<40-char-SHA>`
+ *   - `control_plane_ref: <40-char-SHA>`
+ *
+ * In `--apply` mode (requiring `QEDIUM_ORG_SYNC_TOKEN` with `Contents`,
+ * `Pull requests`, and `Workflows` write permissions), creates or updates a
+ * governance-compliant bilingual PR on `chore/sync-cross-repo-pins` and enables
+ * `--auto --squash` merge. When `QEDIUM_ORG_SYNC_TOKEN` is unset, safely
+ * degrades to a read-only drift report so scheduled CI never fails spuriously.
+ */
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import process from 'node:process';
+import { pathToFileURL } from 'node:url';
+
+export const ORG = 'Qedium';
+export const CONTROL_PLANE_REPO = `${ORG}/.github`;
+export const TARGET_REPOS: readonly string[] = Object.freeze([
+  'lean-init-ide',
+  'lean4-wasm',
+  'lean-techcore',
+]);
+export const REPOS_REQUIRING_GATE_LABEL: ReadonlySet<string> = new Set([
+  'lean-init-ide',
+  'lean4-wasm',
+]);
+export const SYNC_BRANCH = 'chore/sync-cross-repo-pins';
+export const PR_TITLE = 'chore(pins): sync Qedium/.github SHA pins to latest main';
+
+const SHA40_RE = /^[0-9a-f]{40}$/;
+const ORG_USES_RE =
+  /^(\s*-?\s*uses:\s*Qedium\/\.github\/\.github\/(?:workflows|actions)\/[^\s@#]+@)([0-9a-f]{40})(.*)$/gm;
+const CONTROL_PLANE_REF_RE = /^(\s*control_plane_ref:\s*['"]?)([0-9a-f]{40})(['"]?.*)$/gm;
+
+export interface PinUpdateResult {
+  readonly content: string;
+  readonly changed: boolean;
+  readonly replacements: number;
+  readonly previousShas: readonly string[];
+}
+
+export function replaceControlPlanePins(content: string, targetSha: string): PinUpdateResult {
+  if (!SHA40_RE.test(targetSha)) {
+    throw new Error(`Invalid target 40-char commit SHA: ${targetSha}`);
+  }
+  const previous = new Set<string>();
+  let replacements = 0;
+
+  const replaceMatch = (_full: string, prefix: string, oldSha: string, suffix: string): string => {
+    if (oldSha === targetSha) return `${prefix}${oldSha}${suffix}`;
+    previous.add(oldSha);
+    replacements += 1;
+    return `${prefix}${targetSha}${suffix}`;
+  };
+
+  let next = content.replace(ORG_USES_RE, replaceMatch);
+  next = next.replace(CONTROL_PLANE_REF_RE, replaceMatch);
+
+  return {
+    content: next,
+    changed: replacements > 0,
+    replacements,
+    previousShas: [...previous].sort(),
+  };
+}
+
+export function buildSyncPrBody(repo: string, targetSha: string, files: readonly string[]): string {
+  const shortSha = targetSha.slice(0, 7);
+  const fileList = files.map((file) => `- \`${file}\``).join('\n');
+  return [
+    '<details>',
+    '<summary>简体中文</summary>',
+    '',
+    '## 变更摘要',
+    `- 自动将 \`${ORG}/${repo}\` 中引用的 \`${CONTROL_PLANE_REPO}\` 40 位 SHA 锁定同步至最新 \`main\`（\`${shortSha}\`）。`,
+    '',
+    '变更文件：',
+    fileList,
+    '',
+    '</details>',
+    '',
+    '## Summary',
+    `- Automatically sync \`${CONTROL_PLANE_REPO}\` 40-char SHA pins in \`${ORG}/${repo}\` to latest \`main\` (\`${targetSha}\`).`,
+    '',
+    'Updated files:',
+    fileList,
+    '',
+    '## Verification',
+    `- [x] Confirmed target SHA \`${targetSha}\` is the latest \`main\` HEAD of \`${CONTROL_PLANE_REPO}\`.`,
+    '- [x] Updated only control-plane SHA references under `.github/workflows/*.yml`.',
+    '',
+  ].join('\n');
+}
+
+function githubHeaders(token: string | undefined): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'qedium-pin-autosync',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+async function fetchJson<T>(url: string, token: string | undefined): Promise<T> {
+  const res = await fetch(url, { headers: githubHeaders(token) });
+  if (!res.ok) {
+    throw new Error(`GitHub API ${res.status} for ${url}: ${await res.text()}`);
+  }
+  return (await res.json()) as T;
+}
+
+async function resolveControlPlaneSha(token: string | undefined): Promise<string> {
+  const data = await fetchJson<{ sha: string }>(
+    `https://api.github.com/repos/${CONTROL_PLANE_REPO}/commits/main`,
+    token,
+  );
+  if (!SHA40_RE.test(data.sha)) {
+    throw new Error(`Unexpected SHA from ${CONTROL_PLANE_REPO}: ${data.sha}`);
+  }
+  return data.sha;
+}
+
+async function scanRemoteDrift(
+  repo: string,
+  targetSha: string,
+  token: string | undefined,
+): Promise<readonly { path: string; replacements: number; previousShas: readonly string[] }[]> {
+  const entries = await fetchJson<{ name: string; path: string; type: string }[]>(
+    `https://api.github.com/repos/${ORG}/${repo}/contents/.github/workflows`,
+    token,
+  );
+  const drifts: { path: string; replacements: number; previousShas: readonly string[] }[] = [];
+  for (const entry of entries) {
+    if (entry.type !== 'file' || !/\.ya?ml$/.test(entry.name)) continue;
+    const fileData = await fetchJson<{ content?: string }>(
+      `https://api.github.com/repos/${ORG}/${repo}/contents/${entry.path}`,
+      token,
+    );
+    const decoded = Buffer.from(fileData.content ?? '', 'base64').toString('utf8');
+    const result = replaceControlPlanePins(decoded, targetSha);
+    if (result.changed) {
+      drifts.push({
+        path: entry.path,
+        replacements: result.replacements,
+        previousShas: result.previousShas,
+      });
+    }
+  }
+  return drifts;
+}
+
+function runCmd(cmd: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): string {
+  return execFileSync(cmd, [...args], {
+    cwd,
+    env,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+function applyRepoSync(repo: string, targetSha: string, syncToken: string): void {
+  const fullRepo = `${ORG}/${repo}`;
+  const workRoot = mkdtempSync(join(tmpdir(), `qedium-pin-${repo}-`));
+  const repoDir = join(workRoot, repo);
+  const env: NodeJS.ProcessEnv = { ...process.env, GH_TOKEN: syncToken };
+
+  try {
+    const cloneUrl = `https://x-access-token:${syncToken}@github.com/${fullRepo}.git`;
+    runCmd('git', ['clone', '--depth', '1', '--branch', 'main', cloneUrl, repoDir], workRoot, env);
+    runCmd('git', ['config', 'user.name', 'github-actions[bot]'], repoDir, env);
+    runCmd(
+      'git',
+      ['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com'],
+      repoDir,
+      env,
+    );
+    runCmd('git', ['checkout', '-B', SYNC_BRANCH], repoDir, env);
+
+    const wfDir = join(repoDir, '.github', 'workflows');
+    const updatedFiles: string[] = [];
+    for (const file of readdirSync(wfDir)) {
+      if (!/\.ya?ml$/.test(file)) continue;
+      const fullPath = join(wfDir, file);
+      const original = readFileSync(fullPath, 'utf8');
+      const result = replaceControlPlanePins(original, targetSha);
+      if (result.changed) {
+        writeFileSync(fullPath, result.content, 'utf8');
+        updatedFiles.push(`.github/workflows/${file}`);
+      }
+    }
+
+    if (updatedFiles.length === 0) {
+      console.log(`[pin-sync] ${fullRepo}: already up to date (${targetSha.slice(0, 7)}).`);
+      return;
+    }
+
+    runCmd('git', ['add', ...updatedFiles], repoDir, env);
+    runCmd('git', ['commit', '-m', PR_TITLE], repoDir, env);
+    runCmd('git', ['push', '--force-with-lease', 'origin', SYNC_BRANCH], repoDir, env);
+
+    const body = buildSyncPrBody(repo, targetSha, updatedFiles);
+    const existingRaw = runCmd(
+      'gh',
+      ['pr', 'list', '-R', fullRepo, '--head', SYNC_BRANCH, '--state', 'open', '--json', 'url'],
+      repoDir,
+      env,
+    );
+    const existing = JSON.parse(existingRaw) as { url: string }[];
+
+    let prUrl: string;
+    if (existing.length > 0 && existing[0]) {
+      prUrl = existing[0].url;
+      runCmd(
+        'gh',
+        ['pr', 'edit', prUrl, '-R', fullRepo, '--title', PR_TITLE, '--body', body],
+        repoDir,
+        env,
+      );
+      console.log(`[pin-sync] ${fullRepo}: updated ${prUrl}`);
+    } else {
+      const args = [
+        'pr',
+        'create',
+        '-R',
+        fullRepo,
+        '--base',
+        'main',
+        '--head',
+        SYNC_BRANCH,
+        '--title',
+        PR_TITLE,
+        '--body',
+        body,
+      ];
+      if (REPOS_REQUIRING_GATE_LABEL.has(repo)) {
+        args.push('--label', 'allow-gate-edit');
+      }
+      prUrl = runCmd('gh', args, repoDir, env);
+      console.log(`[pin-sync] ${fullRepo}: created ${prUrl}`);
+    }
+
+    runCmd('gh', ['pr', 'merge', prUrl, '-R', fullRepo, '--auto', '--squash'], repoDir, env);
+    console.log(`[pin-sync] ${fullRepo}: enabled squash auto-merge on ${prUrl}`);
+  } finally {
+    rmSync(workRoot, { recursive: true, force: true });
+  }
+}
+
+async function main(): Promise<void> {
+  const apply = process.argv.includes('--apply');
+  const readToken = process.env.GITHUB_TOKEN || process.env.QEDIUM_ORG_SYNC_TOKEN;
+  const syncToken = process.env.QEDIUM_ORG_SYNC_TOKEN;
+  const targetSha = await resolveControlPlaneSha(readToken);
+
+  console.log(`Target ${CONTROL_PLANE_REPO}@main SHA: \`${targetSha}\`\n`);
+
+  const driftedRepos: string[] = [];
+  for (const repo of TARGET_REPOS) {
+    const drifts = await scanRemoteDrift(repo, targetSha, readToken);
+    if (drifts.length === 0) {
+      console.log(`- \`${ORG}/${repo}\`: up to date`);
+      continue;
+    }
+    driftedRepos.push(repo);
+    const details = drifts
+      .map(
+        (d) =>
+          `\`${d.path}\` (${d.replacements} pin(s): ${d.previousShas.map((s) => s.slice(0, 7)).join(', ')} -> ${targetSha.slice(0, 7)})`,
+      )
+      .join('; ');
+    console.log(`- \`${ORG}/${repo}\`: drift detected — ${details}`);
+  }
+
+  if (!apply) return;
+  if (driftedRepos.length === 0) {
+    console.log('\n[pin-sync] All target repositories are already synchronized.');
+    return;
+  }
+  if (!syncToken) {
+    console.log(
+      '\n[pin-sync] QEDIUM_ORG_SYNC_TOKEN is not configured; degraded safely to read-only drift report.',
+    );
+    return;
+  }
+  for (const repo of driftedRepos) {
+    applyRepoSync(repo, targetSha, syncToken);
+  }
+}
+
+const isDirectRun =
+  process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url;
+
+if (isDirectRun) {
+  await main();
+}
