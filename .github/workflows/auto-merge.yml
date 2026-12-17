@@ -80,7 +80,7 @@ jobs:
             const out = [];
             for (const n of nums) {
               try {
-                const raw = execFileSync("gh", ["api", `repos/${repo}/issues/${n}`], { encoding: "utf8" });
+                const raw = execFileSync("gh", ["api", "repos/" + repo + "/issues/" + n], { encoding: "utf8" });
                 const issue = JSON.parse(raw);
                 if (issue.pull_request) continue;
                 out.push({ number: n, labels: (issue.labels || []).map((l) => l.name) });
