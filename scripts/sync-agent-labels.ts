@@ -27,6 +27,8 @@ export interface OrgLabelSpec {
   readonly color: string;
   readonly description: string;
   readonly category: 'lane' | 'status' | 'governance' | 'review' | 'impact';
+  /** Optional repo short-name allowlist (omitted = all org repos). */
+  readonly repos?: readonly string[];
 }
 
 /**
@@ -110,6 +112,7 @@ export const QEDIUM_ORG_LABELS: readonly OrgLabelSpec[] = Object.freeze([
     color: 'D93F0B',
     description: 'Modifies Lean 4 Wasm32/Wasm64 runtime, manifests, or worker execution',
     category: 'impact',
+    repos: ['lean-init-ide', 'lean4-wasm'],
   },
   {
     name: 'impact:tcb',
@@ -122,14 +125,21 @@ export const QEDIUM_ORG_LABELS: readonly OrgLabelSpec[] = Object.freeze([
     color: 'BFD4F2',
     description: 'Modifies interactive lessons, NNG4 worlds, challenges, or pedagogy i18n',
     category: 'impact',
+    repos: ['lean-init-ide'],
   },
   {
     name: 'impact:spec',
     color: 'FBCA04',
     description: 'Modifies formal specifications, axioms, manifests, or governance contracts',
     category: 'impact',
+    repos: ['lean-techcore'],
   },
 ]);
+
+export function orgLabelsForRepo(repo: string): readonly OrgLabelSpec[] {
+  const shortName = repo.includes('/') ? (repo.split('/').pop() ?? repo) : repo;
+  return QEDIUM_ORG_LABELS.filter((spec) => !spec.repos || spec.repos.includes(shortName));
+}
 
 export const LANE_LABELS: ReadonlySet<string> = new Set([
   'lane:agent-1',
