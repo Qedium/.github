@@ -9,6 +9,7 @@ import {
   handlePullRequestEvent,
   parseReviewImpactCliArgs,
   QEDIUM_ORG_LABELS,
+  orgLabelsForRepo,
   syncReviewImpactLabels,
   type AgentLabelApiClient,
   type OrgLabelSpec,
@@ -310,5 +311,23 @@ describe('event handlers', () => {
     });
     expect(closed).toHaveLength(1);
     expect(client.labelsByIssue.get(40)).toEqual(new Set(['agent:ready']));
+  });
+});
+
+describe('orgLabelsForRepo', () => {
+  it('scopes impact:* labels per repository to prevent cross-repo label bleed', () => {
+    const names = (repo: string) =>
+      orgLabelsForRepo(repo)
+        .filter((l) => l.category === 'impact')
+        .map((l) => l.name)
+        .sort();
+    expect(names('Qedium/lean-init-ide')).toEqual([
+      'impact:curriculum',
+      'impact:runtime',
+      'impact:tcb',
+    ]);
+    expect(names('Qedium/lean4-wasm')).toEqual(['impact:runtime', 'impact:tcb']);
+    expect(names('Qedium/lean-techcore')).toEqual(['impact:spec', 'impact:tcb']);
+    expect(names('Qedium/.github')).toEqual(['impact:tcb']);
   });
 });
