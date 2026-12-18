@@ -9,10 +9,22 @@ function readWorkflow(name: string): string {
 }
 
 describe('control-plane workflow security & PR-only contracts', () => {
-  it('org-sync.yml opens/updates a PR on chore/org-profile-sync instead of pushing directly to main', () => {
+  it('org-sync.yml opens/updates a PR on chore/org-profile-sync using QEDIUM_ORG_SYNC_TOKEN instead of pushing directly to main', () => {
     const content = readWorkflow('org-sync.yml');
     expect(content).toMatch(/^permissions:\s*\n\s+contents:\s*read\b/m);
     expect(content).toContain('SYNC_BRANCH="chore/org-profile-sync"');
+    expect(content).toContain('secrets.QEDIUM_ORG_SYNC_TOKEN');
+    expect(content).toContain('gh pr create');
+    expect(content).toContain('gh pr merge --auto --squash');
+    expect(content).not.toMatch(/git\b[^\n]*\bpush\s*$/m);
+    expect(content).not.toMatch(/git\b[^\n]*\bpush\b[^\n]*\borigin\s+main\b/);
+  });
+
+  it('sponsors.yml opens/updates a PR on chore/sponsors-sync using QEDIUM_ORG_SYNC_TOKEN instead of pushing directly to main', () => {
+    const content = readWorkflow('sponsors.yml');
+    expect(content).toMatch(/^permissions:\s*\{\}/m);
+    expect(content).toContain('SYNC_BRANCH="chore/sponsors-sync"');
+    expect(content).toContain('secrets.QEDIUM_ORG_SYNC_TOKEN');
     expect(content).toContain('gh pr create');
     expect(content).toContain('gh pr merge --auto --squash');
     expect(content).not.toMatch(/git\b[^\n]*\bpush\s*$/m);

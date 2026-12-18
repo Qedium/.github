@@ -47,8 +47,8 @@ jobs:
 
       - name: Open or update profile sync PR when content changed
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.QEDIUM_ORG_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.QEDIUM_ORG_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           if git diff --quiet -- profile/README.md profile/README.zh-CN.md; then
             echo "No profile changes; nothing to sync."
