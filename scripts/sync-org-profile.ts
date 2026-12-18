@@ -36,6 +36,9 @@ export const LABELS = ['help wanted', 'i18n'] as const;
 export const MAX_ITEMS = 6;
 export const MAX_DISCUSSIONS = 6;
 export const EXCLUDED_DISCUSSION_NUMBERS = new Set<number>([3]);
+export const DOC_TAVERN_ARCHIVE_URL =
+  'https://github.com/Qedium/lean-init-ide/discussions/categories/doc-tavern-%E6%96%87%E6%A1%A3%E9%85%92%E9%A6%86';
+const ARCHIVE_CATEGORY_RE = /doc\s*tavern/i;
 export const START = '<!-- AUTO:START -->';
 export const END = '<!-- AUTO:END -->';
 export const MAX_TITLE_LENGTH = 110;
@@ -66,6 +69,7 @@ export interface OrgDiscussion {
   category: string;
   updated_at: string;
   pinned?: boolean;
+  locked?: boolean;
 }
 
 interface GhIssue {
@@ -89,6 +93,7 @@ interface GhGraphQlDiscussionNode {
   title: string;
   url: string;
   closed: boolean;
+  locked?: boolean;
   updatedAt: string;
   category?: { name?: string } | null;
 }
@@ -226,6 +231,16 @@ export function mergeIssues(
  * Filter excluded discussions and sort pinned discussions first, then by
  * most recently updated (tie-breaking by discussion number).
  */
+export function isArchiveDiscussion(
+  discussion: Pick<OrgDiscussion, 'category' | 'locked'>,
+): boolean {
+  return Boolean(discussion.locked) || ARCHIVE_CATEGORY_RE.test(discussion.category ?? '');
+}
+
+export function canonicalDiscussionUrl(number: number): string {
+  return `https://github.com/${ORG}/${DISCUSSION_REPO}/discussions/${number}`;
+}
+
 export function selectDiscussions(
   discussions: readonly OrgDiscussion[],
   limit = MAX_DISCUSSIONS,
@@ -233,6 +248,7 @@ export function selectDiscussions(
   const byNumber = new Map<number, OrgDiscussion>();
   for (const discussion of discussions) {
     if (EXCLUDED_DISCUSSION_NUMBERS.has(discussion.number)) continue;
+    if (isArchiveDiscussion(discussion)) continue;
     byNumber.set(discussion.number, discussion);
   }
 
@@ -284,6 +300,12 @@ export function renderBlock(
       );
     }
   }
+  lines.push('');
+  lines.push(
+    lang === 'en'
+      ? `> Audit archive: [Doc Tavern Discussions](${DOC_TAVERN_ARCHIVE_URL}) (read-only adversarial review transcripts)`
+      : `> 审计归档：[Doc Tavern（文档酒馆）归档入口](${DOC_TAVERN_ARCHIVE_URL})（只读对抗式评审纪要）`,
+  );
 
   lines.push('');
   lines.push(
@@ -460,6 +482,7 @@ const DISCUSSIONS_QUERY = `
           title
           url
           closed
+          locked
           updatedAt
           category { name }
         }
@@ -503,10 +526,11 @@ export async function fetchDiscussions(offline: boolean): Promise<OrgDiscussion[
       repo: DISCUSSION_REPO,
       number: node.number,
       title: node.title,
-      url: node.url,
+      url: canonicalDiscussionUrl(node.number),
       category: node.category?.name ?? '',
       updated_at: node.updatedAt,
       pinned: pinnedSet.has(node.number),
+      locked: Boolean(node.locked),
     });
   }
 

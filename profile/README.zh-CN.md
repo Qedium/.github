@@ -44,12 +44,15 @@ flowchart LR
 - [lean-init-ide#154 — \[i18n\] Community Internationalization: Translate UI, Lessons & Games / 社区多语言翻译征集](https://github.com/Qedium/lean-init-ide/discussions/154) · `General`
 - [lean-init-ide#74 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/Qedium/lean-init-ide/discussions/74) · `Announcements`
 
+> 审计归档：[Doc Tavern（文档酒馆）归档入口](https://github.com/Qedium/lean-init-ide/discussions/categories/doc-tavern-%E6%96%87%E6%A1%A3%E9%85%92%E9%A6%86)（只读对抗式评审纪要）
+
 #### 开放中的工程悬赏（Help Wanted Issues）
 
+- [lean-init-ide#268 — arch(i18n,curriculum): 按域与语种拆分多语种目录并解耦 4 车道高冲突热点文件（衔接 #127）](https://github.com/Qedium/lean-init-ide/issues/268) · `i18n`
 - [lean-init-ide#130 — test(coverage): 全仓单测分支覆盖率攻坚（→90%+）+ SW/OPFS/Wasm64 故障注入 + NNG E2E](https://github.com/Qedium/lean-init-ide/issues/130) · `help wanted`
-- [lean-init-ide#127 — feat(i18n): 动态按需 Locale 架构与多语种（ja/de/fr/ko）SSG 扩展](https://github.com/Qedium/lean-init-ide/issues/127) · `i18n`
 - [lean-init-ide#128 — feat(curriculum): 27 课双语（54 页）与 11 挑战 + 12 层证明爬塔 Lean 4.36 真核体检与测试攻坚](https://github.com/Qedium/lean-init-ide/issues/128) · `help wanted`
 - [lean4-wasm#6 — \[Help Wanted\] Stabilize wasm64 Memory Management & Web Worker LSP Performance](https://github.com/Qedium/lean4-wasm/issues/6) · `help wanted`
+- [lean-init-ide#127 — feat(i18n): 动态按需 Locale 架构与多语种（ja/de/fr/ko）SSG 扩展](https://github.com/Qedium/lean-init-ide/issues/127) · `i18n`
 
 _本区块由 Qedium 各公开仓库 Discussions 与 Issues 自动刷新；问答、提案、翻译认领与教学反馈请走 Discussions，可由 PR 关闭的工程任务与缺陷走 Issues。_
 <!-- AUTO:END -->
