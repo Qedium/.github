@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateAutoMerge, parseClosingIssueNumbers } from './auto-merge-policy.ts';
+import {
+  evaluateAutoMerge,
+  parseBlockingRefNumbers,
+  parseClosingIssueNumbers,
+} from './auto-merge-policy.ts';
 
 describe('parseClosingIssueNumbers', () => {
   it('extracts deduplicated sorted closing issue references', () => {
@@ -7,8 +11,43 @@ describe('parseClosingIssueNumbers', () => {
     expect(parseClosingIssueNumbers(body)).toEqual([4, 9, 12]);
   });
 
-  it('ignores non-closing mentions', () => {
-    expect(parseClosingIssueNumbers('Related to #7 and see #15')).toEqual([]);
+  it('ignores non-closing mentions and fenced code blocks', () => {
+    const body = [
+      'Related to #7 and see #15',
+      '```markdown',
+      'Closes #99',
+      'Fixes #100',
+      '```',
+    ].join('\n');
+    expect(parseClosingIssueNumbers(body)).toEqual([]);
+  });
+});
+
+describe('parseBlockingRefNumbers', () => {
+  it('extracts multi-line and comma/and-separated Blocked by / Depends on references', () => {
+    const body = [
+      '## Dependencies',
+      'Blocked by #42',
+      'Depends on: #10, #18 and #42',
+      'depends on #7',
+    ].join('\n');
+    expect(parseBlockingRefNumbers(body)).toEqual([7, 10, 18, 42]);
+  });
+
+  it('ignores Blocked by / Depends on examples inside fenced markdown code blocks', () => {
+    const body = [
+      'Example usage:',
+      '```markdown',
+      'Blocked by #101',
+      'Depends on #102',
+      '```',
+      '~~~text',
+      'Blocked by #103',
+      '~~~',
+      'Actual dependency:',
+      'Depends on #55',
+    ].join('\n');
+    expect(parseBlockingRefNumbers(body)).toEqual([55]);
   });
 });
 
@@ -24,6 +63,23 @@ describe('evaluateAutoMerge', () => {
 
   it('enables auto-merge for eligible same-repo agent:ready PRs', () => {
     expect(evaluateAutoMerge(base)).toEqual({
+      action: 'enable',
+      enable: true,
+      reason: 'eligible',
+      blockers: [],
+    });
+  });
+
+  it('enables auto-merge when all declared blockingRefs are closed', () => {
+    expect(
+      evaluateAutoMerge({
+        ...base,
+        blockingRefs: [
+          { number: 12, state: 'closed' },
+          { number: 34, state: 'CLOSED' },
+        ],
+      }),
+    ).toEqual({
       action: 'enable',
       enable: true,
       reason: 'eligible',
@@ -66,6 +122,41 @@ describe('evaluateAutoMerge', () => {
     expect(evaluateAutoMerge({ ...base, headRefName: 'random-branch' })).toMatchObject({
       action: 'noop',
       enable: false,
+    });
+  });
+
+  it('blocks PRs with open or unknown blockingRefs', () => {
+    const openRes = evaluateAutoMerge({
+      ...base,
+      blockingRefs: [
+        { number: 12, state: 'closed' },
+        { number: 45, state: 'open' },
+      ],
+    });
+    expect(openRes.action).toBe('noop');
+    expect(openRes.enable).toBe(false);
+    expect(openRes.blockers).toEqual(['blocking-ref-#45:open']);
+
+    const unknownRes = evaluateAutoMerge({
+      ...base,
+      blockingRefs: [{ number: 99, state: 'unknown' }],
+    });
+    expect(unknownRes.action).toBe('noop');
+    expect(unknownRes.enable).toBe(false);
+    expect(unknownRes.blockers).toEqual(['blocking-ref-#99:unknown']);
+  });
+
+  it('revokes auto-merge when an open Blocked by / Depends on ref is added after enabling', () => {
+    const res = evaluateAutoMerge({
+      ...base,
+      autoMergeEnabled: true,
+      blockingRefs: [{ number: 45, state: 'open' }],
+    });
+    expect(res).toEqual({
+      action: 'disable',
+      enable: false,
+      reason: 'blocked:blocking-ref-#45:open',
+      blockers: ['blocking-ref-#45:open'],
     });
   });
 

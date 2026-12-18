@@ -8,13 +8,15 @@
  * 2. Require head branch to match an explicit safe prefix allowlist (never `main` or `exp/*`).
  * 3. Hard-block when the PR carries `review:deep`, `impact:tcb`, `human:architecture`,
  *    or `status:blocked`.
- * 4. When `requireReadyIssue` is enabled (default), require at least one closing issue
+ * 4. Hard-block when the PR body declares `Blocked by #N` or `Depends on #N` (outside
+ *    Markdown fenced code blocks) and any referenced Issue/PR has `state !== 'closed'`.
+ * 5. When `requireReadyIssue` is enabled (default), require at least one closing issue
  *    (`Closes #N` / `Fixes #N` / `Resolves #N`) carrying `agent:ready` (unless the PR
  *    explicitly carries `human:fast-track`), and block if any closing issue carries
  *    `human:architecture` or `status:blocked`.
- * 5. If auto-merge is already enabled when a PR becomes ineligible (for example, after
- *    `pr-diff-comment.yml` applies `review:deep` or `impact:tcb`), return `action: 'disable'`
- *    so the workflow revokes auto-merge immediately.
+ * 6. If auto-merge is already enabled when a PR becomes ineligible (for example, after
+ *    `pr-diff-comment.yml` applies `review:deep` / `impact:tcb` or an open `Blocked by #N`
+ *    reference is added), return `action: 'disable'` so the workflow revokes auto-merge immediately.
  */
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -53,6 +55,11 @@ export interface LinkedIssueSnapshot {
   readonly labels: readonly string[];
 }
 
+export interface BlockingRefSnapshot {
+  readonly number: number;
+  readonly state: string;
+}
+
 export interface AutoMergeInput {
   readonly headRefName: string;
   readonly isCrossRepository: boolean;
@@ -60,6 +67,7 @@ export interface AutoMergeInput {
   readonly autoMergeEnabled: boolean;
   readonly prLabels: readonly string[];
   readonly linkedIssues: readonly LinkedIssueSnapshot[];
+  readonly blockingRefs?: readonly BlockingRefSnapshot[];
   readonly allowedBranchPrefixes?: readonly string[];
   readonly requireReadyIssue?: boolean;
 }
@@ -71,13 +79,36 @@ export interface AutoMergeDecision {
   readonly blockers: readonly string[];
 }
 
+const FENCED_CODE_BLOCK_RE =
+  /(^|\r?\n)[ \t]*(`{3,}|~{3,})[^\r\n]*\r?\n[\s\S]*?(?:\r?\n[ \t]*\2[ \t]*(?=\r?\n|$)|$)/g;
 const CLOSING_ISSUE_RE = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#([0-9]+)\b/gi;
+const BLOCKING_CLAUSE_RE =
+  /\b(?:blocked\s+by|depends\s+on)\b\s*:?\s*((?:#[0-9]+(?:\s*(?:,|&|\band\b)\s*#[0-9]+)*))/gi;
+const ISSUE_NUMBER_RE = /#([0-9]+)\b/g;
+
+export function stripMarkdownCodeBlocks(body: string): string {
+  return body.replace(FENCED_CODE_BLOCK_RE, '$1');
+}
 
 export function parseClosingIssueNumbers(body: string): number[] {
+  const cleaned = stripMarkdownCodeBlocks(body);
   const nums = new Set<number>();
-  for (const match of body.matchAll(CLOSING_ISSUE_RE)) {
+  for (const match of cleaned.matchAll(CLOSING_ISSUE_RE)) {
     const n = Number.parseInt(match[1] ?? '', 10);
     if (Number.isSafeInteger(n) && n > 0) nums.add(n);
+  }
+  return [...nums].sort((a, b) => a - b);
+}
+
+export function parseBlockingRefNumbers(body: string): number[] {
+  const cleaned = stripMarkdownCodeBlocks(body);
+  const nums = new Set<number>();
+  for (const clauseMatch of cleaned.matchAll(BLOCKING_CLAUSE_RE)) {
+    const refList = clauseMatch[1] ?? '';
+    for (const numMatch of refList.matchAll(ISSUE_NUMBER_RE)) {
+      const n = Number.parseInt(numMatch[1] ?? '', 10);
+      if (Number.isSafeInteger(n) && n > 0) nums.add(n);
+    }
   }
   return [...nums].sort((a, b) => a - b);
 }
@@ -119,6 +150,13 @@ function checkEligibility(input: AutoMergeInput): {
       if (issueLabelSet.has(blocker)) {
         blockers.push(`issue-#${issue.number}:${blocker}`);
       }
+    }
+  }
+
+  for (const ref of input.blockingRefs ?? []) {
+    const state = normalize(ref.state);
+    if (state !== 'closed') {
+      blockers.push(`blocking-ref-#${ref.number}:${state || 'unknown'}`);
     }
   }
 
@@ -180,6 +218,11 @@ if (isDirectRun) {
   if (process.argv.includes('--parse-closing-issues')) {
     const body = process.env.PR_BODY ?? '';
     console.log(JSON.stringify(parseClosingIssueNumbers(body)));
+    process.exit(0);
+  }
+  if (process.argv.includes('--parse-blocking-refs')) {
+    const body = process.env.PR_BODY ?? '';
+    console.log(JSON.stringify(parseBlockingRefNumbers(body)));
     process.exit(0);
   }
   const decision = evaluateAutoMerge(readStdinJson());
