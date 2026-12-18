@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSyncPrBody, replaceControlPlanePins } from './sync-cross-repo-pins.ts';
+import { buildPushArgs, buildSyncPrBody, replaceControlPlanePins } from './sync-cross-repo-pins.ts';
 
 const OLD_SHA = '12dbcbf78d38ddc2e5e484d612506fe633928190';
 const NEW_SHA = '3e3076109cf40caf3c05d146baeaf3ef38ede8f2';
@@ -50,5 +50,24 @@ describe('buildSyncPrBody', () => {
     expect(body).toContain('## Verification');
     expect(body).toContain('- [x] ');
     expect(body).toContain(NEW_SHA);
+  });
+});
+
+describe('buildPushArgs', () => {
+  it('uses explicit remote SHA for --force-with-lease when remote branch exists', () => {
+    expect(buildPushArgs('chore/sync-cross-repo-pins', NEW_SHA)).toEqual([
+      'push',
+      `--force-with-lease=refs/heads/chore/sync-cross-repo-pins:${NEW_SHA}`,
+      'origin',
+      'HEAD:refs/heads/chore/sync-cross-repo-pins',
+    ]);
+  });
+
+  it('uses plain branch push when remote branch does not exist yet', () => {
+    expect(buildPushArgs('chore/sync-cross-repo-pins', '')).toEqual([
+      'push',
+      'origin',
+      'HEAD:refs/heads/chore/sync-cross-repo-pins',
+    ]);
   });
 });

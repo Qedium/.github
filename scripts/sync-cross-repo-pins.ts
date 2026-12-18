@@ -158,6 +158,19 @@ async function scanRemoteDrift(
   return drifts;
 }
 
+export function buildPushArgs(branch: string, remoteSha: string): string[] {
+  const trimmed = remoteSha.trim();
+  if (SHA40_RE.test(trimmed)) {
+    return [
+      'push',
+      `--force-with-lease=refs/heads/${branch}:${trimmed}`,
+      'origin',
+      `HEAD:refs/heads/${branch}`,
+    ];
+  }
+  return ['push', 'origin', `HEAD:refs/heads/${branch}`];
+}
+
 function runCmd(cmd: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): string {
   return execFileSync(cmd, [...args], {
     cwd,
@@ -205,7 +218,9 @@ function applyRepoSync(repo: string, targetSha: string, syncToken: string): void
 
     runCmd('git', ['add', ...updatedFiles], repoDir, env);
     runCmd('git', ['commit', '-m', PR_TITLE], repoDir, env);
-    runCmd('git', ['push', '--force-with-lease', 'origin', SYNC_BRANCH], repoDir, env);
+    const remoteLine = runCmd('git', ['ls-remote', '--heads', 'origin', SYNC_BRANCH], repoDir, env);
+    const remoteSha = remoteLine.split(/\s+/)[0] ?? '';
+    runCmd('git', buildPushArgs(SYNC_BRANCH, remoteSha), repoDir, env);
 
     const body = buildSyncPrBody(repo, targetSha, updatedFiles);
     const existingRaw = runCmd(
