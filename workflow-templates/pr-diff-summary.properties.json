@@ -1,0 +1,6 @@
+{
+  "name": "Qedium PR Diff Trigger",
+  "description": "Zero-checkout pull_request trigger that signals the trusted Qedium pure-API PR diff control plane.",
+  "iconName": "shield-check",
+  "categories": ["CI", "Security"]
+}

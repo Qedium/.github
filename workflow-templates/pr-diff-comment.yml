@@ -1,0 +1,34 @@
+name: PR Diff Commenter
+
+on:
+  workflow_run:
+    workflows: ['PR Diff Summary']
+    types: [completed]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  actions: read
+
+concurrency:
+  group: pr-diff-comment-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  upsert-pr-comment:
+    name: Upsert Sticky PR Summary Comment via Trusted Control Plane
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      actions: read
+    uses: Qedium/.github/.github/workflows/_reusable-pr-comment.yml@84f7948bc76871f5190f3ec7bdafe530484e277a
+    with:
+      workflow_run_id: ${{ github.event.workflow_run.id }}
+      head_sha: ${{ github.event.workflow_run.head_sha }}
+      control_plane_ref: '84f7948bc76871f5190f3ec7bdafe530484e277a'
+      marker: '<!-- qedium-pr-summary -->'

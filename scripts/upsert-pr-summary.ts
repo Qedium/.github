@@ -3,16 +3,23 @@
  * Minimal-TCB sticky PR summary commenter & allowlisted review/impact label syncer
  * (Node 24+ native TS, zero external runtime dependencies).
  *
- * Designed for two-stage `workflow_run` PR comment workflows that NEVER check out
- * untrusted PR code. Guards artifact paths against traversal (`resolveWithinArtifact`),
- * validates the HTML sticky marker before posting/updating, and strictly restricts
- * label mutations to allowlisted `review:*` and `impact:*` labels.
+ * Pure GitHub API control-plane mode: never checks out untrusted PR code and never
+ * consumes PR-controlled artifacts. Target PRs are resolved from
+ * `workflow_run.head_sha` via `commits/{head_sha}/pulls`, changed files come from
+ * `pulls/{num}/files`, and diff classification + governance labels are computed
+ * inside this trusted control plane.
  */
-import { existsSync, readFileSync } from 'node:fs';
-import { isAbsolute, relative, resolve } from 'node:path';
 import process from 'node:process';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { QEDIUM_ORG_LABELS, type OrgLabelSpec } from './sync-agent-labels.ts';
+import { QEDIUM_ORG_LABELS, type OrgLabelSpec } from './lib/org-label-catalog.ts';
+import {
+  classifyPrDiff,
+  renderPrSummaryMarkdown,
+  type PrDiffReport,
+  type PrFileRecord,
+  type RepoProfile,
+} from './lib/pr-diff-policy.ts';
 
 export const DEFAULT_SUMMARY_MARKER = '<!-- qedium-pr-summary -->';
 export const DEFAULT_EXCLUSIVE_PREFIX = 'review:';
@@ -24,10 +31,28 @@ export const MANAGED_PR_LABELS: ReadonlyMap<string, OrgLabelSpec> = new Map(
 );
 
 const ALLOWED_CUSTOM_PREFIXES: readonly string[] = Object.freeze(['review:', 'impact:']);
+const SHA40_RE = /^[0-9a-f]{40}$/;
 
 export interface PrCommentRecord {
   readonly id: number;
   readonly body: string;
+}
+
+export interface WorkflowRunRecord {
+  readonly id: number;
+  readonly event: string;
+  readonly conclusion: string | null;
+  readonly headSha: string;
+  readonly repositoryFullName?: string;
+  readonly workflowName?: string;
+  readonly workflowPath?: string;
+}
+
+export interface CommitPullRecord {
+  readonly number: number;
+  readonly state?: string;
+  readonly headSha?: string;
+  readonly baseRef?: string;
 }
 
 export interface PrSummaryApiClient {
@@ -38,6 +63,9 @@ export interface PrSummaryApiClient {
   ensureLabel(repo: string, spec: OrgLabelSpec): Promise<void>;
   addLabels(repo: string, prNumber: number, labels: readonly string[]): Promise<void>;
   removeLabel(repo: string, prNumber: number, label: string): Promise<void>;
+  getWorkflowRun(repo: string, runId: number): Promise<WorkflowRunRecord>;
+  listCommitPulls(repo: string, commitSha: string): Promise<readonly CommitPullRecord[]>;
+  listPullRequestFiles(repo: string, prNumber: number): Promise<readonly PrFileRecord[]>;
 }
 
 export class GitHubPrSummaryClient implements PrSummaryApiClient {
@@ -160,27 +188,107 @@ export class GitHubPrSummaryClient implements PrSummaryApiClient {
       `/repos/${repo}/issues/${prNumber}/labels/${encodeURIComponent(label)}`,
     );
   }
-}
 
-/**
- * Resolves a relative file path strictly inside `artifactDir`, rejecting absolute
- * paths, NUL bytes, and `..` path traversal escapes.
- */
-export function resolveWithinArtifact(artifactDir: string, relativePath: string): string {
-  const trimmed = relativePath.trim();
-  if (!trimmed || trimmed.includes('\0')) {
-    throw new Error(`Invalid artifact file path: '${relativePath}'`);
+  async getWorkflowRun(repo: string, runId: number): Promise<WorkflowRunRecord> {
+    const data = await this.request('GET', `/repos/${repo}/actions/runs/${runId}`);
+    if (!data || typeof data !== 'object') {
+      throw new Error(`GitHub API returned invalid workflow run payload for ${repo}#${runId}`);
+    }
+    const record = data as {
+      readonly id?: unknown;
+      readonly event?: unknown;
+      readonly conclusion?: unknown;
+      readonly head_sha?: unknown;
+      readonly name?: unknown;
+      readonly path?: unknown;
+      readonly repository?: { readonly full_name?: unknown };
+    };
+    const id = Number(record.id ?? runId);
+    const repositoryFullName =
+      typeof record.repository?.full_name === 'string' ? record.repository.full_name : undefined;
+    return {
+      id,
+      event: String(record.event ?? ''),
+      conclusion: typeof record.conclusion === 'string' ? record.conclusion : null,
+      headSha: String(record.head_sha ?? ''),
+      repositoryFullName,
+      workflowName: typeof record.name === 'string' ? record.name : undefined,
+      workflowPath: typeof record.path === 'string' ? record.path : undefined,
+    };
   }
-  if (isAbsolute(trimmed) || /^[A-Za-z]:[\\/]/.test(trimmed)) {
-    throw new Error(`Artifact file path must be relative: '${relativePath}'`);
+
+  async listCommitPulls(repo: string, commitSha: string): Promise<readonly CommitPullRecord[]> {
+    const pulls: CommitPullRecord[] = [];
+    for (let page = 1; page <= 10; page += 1) {
+      const data = await this.request(
+        'GET',
+        `/repos/${repo}/commits/${encodeURIComponent(commitSha)}/pulls?per_page=100&page=${page}`,
+      );
+      if (!Array.isArray(data) || data.length === 0) break;
+      for (const item of data) {
+        if (!item || typeof item !== 'object') continue;
+        const record = item as {
+          readonly number?: unknown;
+          readonly state?: unknown;
+          readonly head?: { readonly sha?: unknown };
+          readonly base?: { readonly ref?: unknown };
+        };
+        const number = Number(record.number ?? 0);
+        if (!Number.isSafeInteger(number) || number <= 0) continue;
+        const headSha = typeof record.head?.sha === 'string' ? record.head.sha : undefined;
+        const baseRef = typeof record.base?.ref === 'string' ? record.base.ref : undefined;
+        pulls.push({
+          number,
+          state: typeof record.state === 'string' ? record.state : undefined,
+          headSha,
+          baseRef,
+        });
+      }
+      if (data.length < 100) break;
+    }
+    return pulls;
   }
-  const baseDir = resolve(artifactDir);
-  const candidate = resolve(baseDir, trimmed);
-  const rel = relative(baseDir, candidate);
-  if (!rel || rel === '..' || rel.startsWith('../') || rel.startsWith('..\\') || isAbsolute(rel)) {
-    throw new Error(`Artifact path escapes artifact directory: '${relativePath}'`);
+
+  async listPullRequestFiles(repo: string, prNumber: number): Promise<readonly PrFileRecord[]> {
+    const files: PrFileRecord[] = [];
+    for (let page = 1; page <= 30; page += 1) {
+      const data = await this.request(
+        'GET',
+        `/repos/${repo}/pulls/${prNumber}/files?per_page=100&page=${page}`,
+      );
+      if (!Array.isArray(data) || data.length === 0) break;
+      for (const item of data) {
+        if (!item || typeof item !== 'object') continue;
+        const record = item as {
+          readonly filename?: unknown;
+          readonly status?: unknown;
+          readonly additions?: unknown;
+          readonly deletions?: unknown;
+          readonly changes?: unknown;
+          readonly patch?: unknown;
+          readonly previous_filename?: unknown;
+        };
+        if (typeof record.filename !== 'string' || !record.filename) continue;
+        const additions = Number(record.additions ?? 0);
+        const deletions = Number(record.deletions ?? 0);
+        files.push({
+          filename: record.filename,
+          status: typeof record.status === 'string' ? record.status : 'modified',
+          additions: Number.isFinite(additions) ? additions : 0,
+          deletions: Number.isFinite(deletions) ? deletions : 0,
+          changes:
+            typeof record.changes === 'number' && Number.isFinite(record.changes)
+              ? record.changes
+              : additions + deletions,
+          patch: typeof record.patch === 'string' ? record.patch : null,
+          previousFilename:
+            typeof record.previous_filename === 'string' ? record.previous_filename : null,
+        });
+      }
+      if (data.length < 100) break;
+    }
+    return files;
   }
-  return candidate;
 }
 
 /**
@@ -227,6 +335,138 @@ export function parsePrNumber(raw: string): number {
     throw new Error(`Invalid PR number: '${trimmed}'`);
   }
   return num;
+}
+
+export function normalizeHeadSha(raw: string): string {
+  const normalized = raw.trim().toLowerCase();
+  if (!SHA40_RE.test(normalized)) {
+    throw new Error(`Invalid head SHA: '${raw.trim()}' (expected 40-char lowercase hex)`);
+  }
+  return normalized;
+}
+
+export function validateWorkflowRun(run: WorkflowRunRecord, repo: string): string {
+  if (run.event !== 'pull_request') {
+    throw new Error(
+      `Refusing workflow_run from unsupported event '${run.event}' (expected 'pull_request')`,
+    );
+  }
+  if (run.conclusion !== 'success') {
+    throw new Error(
+      `Refusing workflow_run with conclusion '${run.conclusion ?? 'null'}' (expected 'success')`,
+    );
+  }
+  if (
+    run.repositoryFullName &&
+    run.repositoryFullName.trim().toLowerCase() !== repo.trim().toLowerCase()
+  ) {
+    throw new Error(
+      `Refusing workflow_run from different repository '${run.repositoryFullName}' (expected '${repo}')`,
+    );
+  }
+  return normalizeHeadSha(run.headSha);
+}
+
+export function selectTargetPrNumber(
+  candidates: readonly CommitPullRecord[],
+  headSha: string,
+  expectedPrNumber?: number,
+): number {
+  const normalizedSha = normalizeHeadSha(headSha);
+  const matches = new Map<number, CommitPullRecord>();
+  for (const candidate of candidates) {
+    if (!Number.isSafeInteger(candidate.number) || candidate.number <= 0) continue;
+    if (
+      candidate.headSha !== undefined &&
+      candidate.headSha.trim() !== '' &&
+      candidate.headSha.trim().toLowerCase() !== normalizedSha
+    ) {
+      continue;
+    }
+    matches.set(candidate.number, candidate);
+  }
+
+  if (matches.size === 0) {
+    throw new Error(`No pull request found for head SHA ${normalizedSha}`);
+  }
+
+  let resolved: number | undefined;
+  if (matches.size > 1) {
+    const openMatches = [...matches.values()].filter(
+      (candidate) => candidate.state?.trim().toLowerCase() === 'open',
+    );
+    if (openMatches.length === 1 && openMatches[0] !== undefined) {
+      resolved = openMatches[0].number;
+    } else {
+      const numbers = [...matches.keys()].sort((a, b) => a - b).join(', ');
+      throw new Error(
+        `Ambiguous PR lookup for head SHA ${normalizedSha}: associated with PRs #${numbers}`,
+      );
+    }
+  } else {
+    resolved = [...matches.keys()][0];
+  }
+  if (resolved === undefined) {
+    throw new Error(`No pull request found for head SHA ${normalizedSha}`);
+  }
+  if (expectedPrNumber !== undefined) {
+    if (!Number.isSafeInteger(expectedPrNumber) || expectedPrNumber <= 0) {
+      throw new Error(`Invalid expected PR number: ${String(expectedPrNumber)}`);
+    }
+    if (expectedPrNumber !== resolved) {
+      throw new Error(
+        `PR number mismatch for head SHA ${normalizedSha}: expected #${expectedPrNumber}, resolved #${resolved}`,
+      );
+    }
+  }
+  return resolved;
+}
+
+export interface TrustedTargetPr {
+  readonly prNumber: number;
+  readonly headSha: string;
+  readonly workflowRun?: WorkflowRunRecord;
+}
+
+export async function resolveTrustedTargetPr(options: {
+  readonly client: PrSummaryApiClient;
+  readonly repo: string;
+  readonly workflowRunId?: number;
+  readonly headSha?: string;
+  readonly expectedPrNumber?: number;
+}): Promise<TrustedTargetPr> {
+  const { client, repo } = options;
+  if (options.workflowRunId === undefined && options.headSha === undefined) {
+    throw new Error('Either workflowRunId or headSha is required to resolve the target PR');
+  }
+
+  let workflowRun: WorkflowRunRecord | undefined;
+  let effectiveHeadSha: string;
+
+  if (options.workflowRunId !== undefined) {
+    if (!Number.isSafeInteger(options.workflowRunId) || options.workflowRunId <= 0) {
+      throw new Error(`Invalid workflow run id: ${String(options.workflowRunId)}`);
+    }
+    workflowRun = await client.getWorkflowRun(repo, options.workflowRunId);
+    const runHeadSha = validateWorkflowRun(workflowRun, repo);
+    if (options.headSha !== undefined) {
+      const supplied = normalizeHeadSha(options.headSha);
+      if (supplied !== runHeadSha) {
+        throw new Error(
+          `Supplied head SHA ${supplied} does not match workflow_run ${options.workflowRunId} head SHA ${runHeadSha}`,
+        );
+      }
+    }
+    effectiveHeadSha = runHeadSha;
+  } else {
+    effectiveHeadSha = normalizeHeadSha(options.headSha ?? '');
+  }
+
+  const candidates = await client.listCommitPulls(repo, effectiveHeadSha);
+  const prNumber = selectTargetPrNumber(candidates, effectiveHeadSha, options.expectedPrNumber);
+  return workflowRun
+    ? { prNumber, headSha: effectiveHeadSha, workflowRun }
+    : { prNumber, headSha: effectiveHeadSha };
 }
 
 export function validateSummaryMarkdown(markdown: string, marker: string): string {
@@ -392,23 +632,89 @@ export async function upsertPrSummaryAndLabels(options: {
   return { action, commentId, labelsAdded, labelsRemoved };
 }
 
+export interface SyncPrDiffSummaryResult extends UpsertSummaryResult {
+  readonly prNumber: number;
+  readonly headSha: string;
+  readonly report: PrDiffReport;
+  readonly workflowRun?: WorkflowRunRecord;
+}
+
+/**
+ * End-to-end pure API control-plane sync: resolve the trusted PR from
+ * `workflow_run.head_sha` / `commits/{sha}/pulls`, fetch `pulls/{num}/files`,
+ * classify diff impact inside the control plane, then upsert the sticky comment
+ * and allowlisted labels.
+ */
+export async function syncPrDiffSummary(options: {
+  readonly client: PrSummaryApiClient;
+  readonly repo: string;
+  readonly workflowRunId?: number;
+  readonly headSha?: string;
+  readonly expectedPrNumber?: number;
+  readonly marker?: string;
+  readonly allowedLabelsCsv?: string;
+  readonly exclusivePrefix?: string;
+  readonly profile?: RepoProfile;
+}): Promise<SyncPrDiffSummaryResult> {
+  const marker = options.marker ?? DEFAULT_SUMMARY_MARKER;
+  const target = await resolveTrustedTargetPr({
+    client: options.client,
+    repo: options.repo,
+    workflowRunId: options.workflowRunId,
+    headSha: options.headSha,
+    expectedPrNumber: options.expectedPrNumber,
+  });
+
+  const files = await options.client.listPullRequestFiles(options.repo, target.prNumber);
+  const report = classifyPrDiff({
+    repo: options.repo,
+    files,
+    headSha: target.headSha,
+    profile: options.profile,
+  });
+  const summaryMarkdown = renderPrSummaryMarkdown({
+    marker,
+    repo: options.repo,
+    prNumber: target.prNumber,
+    headSha: target.headSha,
+    report,
+  });
+
+  const upsert = await upsertPrSummaryAndLabels({
+    client: options.client,
+    repo: options.repo,
+    prNumber: target.prNumber,
+    summaryMarkdown,
+    marker,
+    report,
+    allowedLabelsCsv: options.allowedLabelsCsv,
+    exclusivePrefix: options.exclusivePrefix,
+  });
+
+  return target.workflowRun
+    ? {
+        ...upsert,
+        prNumber: target.prNumber,
+        headSha: target.headSha,
+        report,
+        workflowRun: target.workflowRun,
+      }
+    : { ...upsert, prNumber: target.prNumber, headSha: target.headSha, report };
+}
+
 export interface UpsertCliArgs {
-  readonly artifactDir?: string;
-  readonly prNumber?: string;
-  readonly prNumberFile?: string;
-  readonly summaryFile: string;
-  readonly reportFile?: string;
+  readonly workflowRunId?: string;
+  readonly headSha?: string;
+  readonly expectedPrNumber?: string;
   readonly marker: string;
   readonly allowedLabels?: string;
   readonly exclusivePrefix: string;
 }
 
 export function parseCliArgs(argv: readonly string[]): UpsertCliArgs {
-  let artifactDir: string | undefined;
-  let prNumber: string | undefined;
-  let prNumberFile: string | undefined;
-  let summaryFile = '';
-  let reportFile: string | undefined;
+  let workflowRunId: string | undefined;
+  let headSha: string | undefined;
+  let expectedPrNumber: string | undefined;
   let marker = DEFAULT_SUMMARY_MARKER;
   let allowedLabels: string | undefined;
   let exclusivePrefix = DEFAULT_EXCLUSIVE_PREFIX;
@@ -417,24 +723,17 @@ export function parseCliArgs(argv: readonly string[]): UpsertCliArgs {
     const arg = argv[i] ?? '';
     const next = argv[i + 1] ?? '';
     switch (arg) {
-      case '--artifact-dir':
-        artifactDir = next;
+      case '--workflow-run-id':
+        workflowRunId = next;
         i += 1;
         break;
+      case '--head-sha':
+        headSha = next;
+        i += 1;
+        break;
+      case '--expected-pr-number':
       case '--pr-number':
-        prNumber = next;
-        i += 1;
-        break;
-      case '--pr-number-file':
-        prNumberFile = next;
-        i += 1;
-        break;
-      case '--summary-file':
-        summaryFile = next;
-        i += 1;
-        break;
-      case '--report-file':
-        reportFile = next;
+        expectedPrNumber = next;
         i += 1;
         break;
       case '--marker':
@@ -455,11 +754,9 @@ export function parseCliArgs(argv: readonly string[]): UpsertCliArgs {
   }
 
   return {
-    artifactDir,
-    prNumber,
-    prNumberFile,
-    summaryFile,
-    reportFile,
+    workflowRunId,
+    headSha,
+    expectedPrNumber,
     marker,
     allowedLabels,
     exclusivePrefix,
@@ -475,45 +772,47 @@ async function main(): Promise<number> {
   }
 
   const args = parseCliArgs(process.argv.slice(2));
-  const resolveFile = (filePath: string): string =>
-    args.artifactDir ? resolveWithinArtifact(args.artifactDir, filePath) : resolve(filePath);
-
-  const rawPrNum = args.prNumberFile
-    ? readFileSync(resolveFile(args.prNumberFile), 'utf8')
-    : (args.prNumber ?? '');
-  const prNumber = parsePrNumber(rawPrNum);
-
-  if (!args.summaryFile) {
-    process.stderr.write('[upsert-pr-summary] Missing required --summary-file argument\n');
+  if (args.workflowRunId === undefined && args.headSha === undefined) {
+    process.stderr.write(
+      '[upsert-pr-summary] Missing required --workflow-run-id or --head-sha argument\n',
+    );
     return 1;
   }
-  const summaryMarkdown = readFileSync(resolveFile(args.summaryFile), 'utf8');
 
-  let report: unknown;
-  if (args.reportFile) {
-    const resolvedReport = resolveFile(args.reportFile);
-    if (existsSync(resolvedReport)) {
-      const rawReport = readFileSync(resolvedReport, 'utf8').trim();
-      if (rawReport) {
-        report = JSON.parse(rawReport) as unknown;
-      }
+  let workflowRunId: number | undefined;
+  if (args.workflowRunId !== undefined) {
+    const trimmed = args.workflowRunId.trim();
+    if (!/^\d+$/.test(trimmed) || Number(trimmed) <= 0) {
+      process.stderr.write(`[upsert-pr-summary] Invalid workflow run id: '${trimmed}'\n`);
+      return 1;
+    }
+    workflowRunId = Number(trimmed);
+  }
+
+  let expectedPrNumber: number | undefined;
+  if (args.expectedPrNumber !== undefined && args.expectedPrNumber.trim() !== '') {
+    try {
+      expectedPrNumber = parsePrNumber(args.expectedPrNumber);
+    } catch (err) {
+      process.stderr.write(`[upsert-pr-summary] ${String(err)}\n`);
+      return 1;
     }
   }
 
   const client = new GitHubPrSummaryClient(token);
-  const result = await upsertPrSummaryAndLabels({
+  const result = await syncPrDiffSummary({
     client,
     repo,
-    prNumber,
-    summaryMarkdown,
+    workflowRunId,
+    headSha: args.headSha,
+    expectedPrNumber,
     marker: args.marker,
-    report,
     allowedLabelsCsv: args.allowedLabels,
     exclusivePrefix: args.exclusivePrefix,
   });
 
   process.stdout.write(
-    `[upsert-pr-summary] ${result.action} comment #${result.commentId} on ${repo}#${prNumber} (+${result.labelsAdded.length}/-${result.labelsRemoved.length} labels).\n`,
+    `[upsert-pr-summary] ${result.action} comment #${result.commentId} on ${repo}#${result.prNumber} @ ${result.headSha} (${result.report.labels.all.join(', ')}; +${result.labelsAdded.length}/-${result.labelsRemoved.length} labels).\n`,
   );
   return 0;
 }

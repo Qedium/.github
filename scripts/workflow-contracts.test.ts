@@ -3,9 +3,14 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const WORKFLOWS_DIR = join(process.cwd(), '.github', 'workflows');
+const WORKFLOW_TEMPLATES_DIR = join(process.cwd(), 'workflow-templates');
 
 function readWorkflow(name: string): string {
   return readFileSync(join(WORKFLOWS_DIR, name), 'utf8');
+}
+
+function readWorkflowTemplate(name: string): string {
+  return readFileSync(join(WORKFLOW_TEMPLATES_DIR, name), 'utf8');
 }
 
 describe('control-plane workflow security & PR-only contracts', () => {
@@ -62,5 +67,65 @@ describe('control-plane workflow security & PR-only contracts', () => {
     expect(content).toContain('--detect-cycles');
     expect(content).toContain('gh pr ready --undo');
     expect(content).toContain('--labels-json "$labels_json"');
+  });
+});
+
+describe('pr-diff workflow_run trust-boundary hardening (pure API, zero checkout)', () => {
+  it('_reusable-pr-comment.yml never consumes untrusted artifacts and resolves PRs via workflow_run head_sha API', () => {
+    const content = readWorkflow('_reusable-pr-comment.yml');
+    expect(content).not.toContain('download-artifact');
+    expect(content).not.toContain('pr_number.txt');
+    expect(content).not.toContain('pr-diff-report.json');
+    expect(content).not.toContain('--artifact-dir');
+    expect(content).not.toContain('--pr-number-file');
+    expect(content).not.toContain('--report-file');
+    expect(content).not.toContain('pull_request_target');
+    expect(content).toContain('workflow_run_id');
+    expect(content).toContain('head_sha');
+    expect(content).toContain('--workflow-run-id');
+    expect(content).toContain('--head-sha');
+    expect(content).toContain('scripts/lib/pr-diff-policy.ts');
+    expect(content).toMatch(/repository:\s*Qedium\/\.github/);
+    expect(content).toMatch(/^\s{2}contents:\s*read$/m);
+    expect(content).toMatch(/^\s{2}issues:\s*write$/m);
+    expect(content).toMatch(/^\s{2}pull-requests:\s*write$/m);
+    expect(content).not.toMatch(/^\s{2}contents:\s*write$/m);
+  });
+
+  it('reusable PR comment workflow pins all third-party actions to 40-char SHAs and checks out only the control plane', () => {
+    const content = readWorkflow('_reusable-pr-comment.yml');
+    const usesLines = [...content.matchAll(/^\s*uses:\s*([^\s#]+)/gm)].map((m) => m[1] ?? '');
+    expect(usesLines.length).toBeGreaterThan(0);
+    for (const target of usesLines) {
+      expect(target).toMatch(/^[^@]+@[0-9a-f]{40}$/);
+    }
+    const checkoutBlocks = content.split('uses: actions/checkout').slice(1);
+    expect(checkoutBlocks.length).toBe(1);
+    expect(checkoutBlocks[0]).toContain('persist-credentials: false');
+    expect(checkoutBlocks[0]).toContain('repository: Qedium/.github');
+  });
+
+  it('workflow templates provide a zero-checkout producer and SHA-pinned pure-API consumer for downstream repos', () => {
+    const producer = readWorkflowTemplate('pr-diff-summary.yml');
+    const consumer = readWorkflowTemplate('pr-diff-comment.yml');
+
+    expect(producer).not.toContain('actions/checkout');
+    expect(producer).not.toContain('run: node');
+    expect(producer).not.toContain('pull_request_target');
+    expect(producer).toMatch(/^\s{2}contents:\s*read$/m);
+
+    expect(consumer).not.toContain('actions/checkout');
+    expect(consumer).not.toContain('pull_request_target');
+    expect(consumer).toContain('workflow_run');
+    expect(consumer).toContain('workflow_run_id: ${{ github.event.workflow_run.id }}');
+    expect(consumer).toContain('head_sha: ${{ github.event.workflow_run.head_sha }}');
+    expect(consumer).toMatch(
+      /uses:\s*Qedium\/\.github\/\.github\/workflows\/_reusable-pr-comment\.yml@[0-9a-f]{40}\b/,
+    );
+    expect(consumer).toMatch(/control_plane_ref:\s*'?[0-9a-f]{40}'?/);
+    expect(consumer).toMatch(/^\s{2}contents:\s*read$/m);
+    expect(consumer).toMatch(/^\s{2}issues:\s*write$/m);
+    expect(consumer).toMatch(/^\s{2}pull-requests:\s*write$/m);
+    expect(consumer).not.toMatch(/^\s{2}contents:\s*write$/m);
   });
 });
