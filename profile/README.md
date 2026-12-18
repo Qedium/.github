@@ -39,17 +39,16 @@ flowchart LR
 
 #### Community Discussions
 
-- [lean-init-ide#155 — \[Feedback\] Lesson Testing & Formal Math Pedagogy Review / 课程体检与教学法反馈](https://github.com/Qedium/lean-init-ide/discussions/155) · `General`
-- [lean-init-ide#75 — Proof Arcade Community Challenges · 题库共创与社区挑战征集](https://github.com/Qedium/lean-init-ide/discussions/75) · `Ideas`
-- [lean-init-ide#154 — \[i18n\] Community Internationalization: Translate UI, Lessons & Games / 社区多语言翻译征集](https://github.com/Qedium/lean-init-ide/discussions/154) · `General`
-- [lean-init-ide#74 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/Qedium/lean-init-ide/discussions/74) · `Announcements`
+- [lean-init-ide#269 — \[Doc Tavern\] Qedium/org-tech-debt-audit (2026-12-17)](https://github.com/orgs/Qedium/discussions/269) · `Doc Tavern（文档酒馆）`
+- [lean-init-ide#249 — \[Doc Tavern v2 · Dynamic Routing\] lean-init-ide CI/CD Lean & Test Entropy Audit (bb8e759)](https://github.com/orgs/Qedium/discussions/249) · `Doc Tavern（文档酒馆）`
+- [lean-init-ide#246 — \[Doc Tavern\] lean-init-ide/README.md & README.zh-CN.md (bb8e759)](https://github.com/orgs/Qedium/discussions/246) · `Doc Tavern（文档酒馆）`
+- [lean-init-ide#155 — \[Feedback\] Lesson Testing & Formal Math Pedagogy Review / 课程体检与教学法反馈](https://github.com/orgs/Qedium/discussions/155) · `General`
+- [lean-init-ide#75 — Proof Arcade Community Challenges · 题库共创与社区挑战征集](https://github.com/orgs/Qedium/discussions/75) · `Ideas`
+- [lean-init-ide#154 — \[i18n\] Community Internationalization: Translate UI, Lessons & Games / 社区多语言翻译征集](https://github.com/orgs/Qedium/discussions/154) · `General`
 
 #### Open Help-Wanted Issues
 
-- [lean-init-ide#130 — test(coverage): 全仓单测分支覆盖率攻坚（→90%+）+ SW/OPFS/Wasm64 故障注入 + NNG E2E](https://github.com/Qedium/lean-init-ide/issues/130) · `help wanted`
-- [lean-init-ide#127 — feat(i18n): 动态按需 Locale 架构与多语种（ja/de/fr/ko）SSG 扩展](https://github.com/Qedium/lean-init-ide/issues/127) · `i18n`
-- [lean-init-ide#128 — feat(curriculum): 27 课双语（54 页）与 11 挑战 + 12 层证明爬塔 Lean 4.36 真核体检与测试攻坚](https://github.com/Qedium/lean-init-ide/issues/128) · `help wanted`
-- [lean4-wasm#6 — \[Help Wanted\] Stabilize wasm64 Memory Management & Web Worker LSP Performance](https://github.com/Qedium/lean4-wasm/issues/6) · `help wanted`
+- No open `help wanted` or `i18n` issues right now — check Discussions above or open a new proposal.
 
 _Refreshed automatically from GitHub Discussions & Issues across public Qedium repositories; use Discussions for Q&A, ideas, i18n & pedagogy, and Issues for actionable engineering work._
 <!-- AUTO:END -->
