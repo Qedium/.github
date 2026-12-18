@@ -8,7 +8,7 @@ on:
     types: [org-sync]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: org-sync
@@ -18,6 +18,9 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -42,20 +45,58 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm run sync
 
-      - name: Commit and push when content changed
+      - name: Open or update profile sync PR when content changed
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if git diff --quiet -- profile/README.md profile/README.zh-CN.md; then
-            echo "No profile changes; nothing to commit."
+            echo "No profile changes; nothing to sync."
             exit 0
           fi
+
+          SYNC_BRANCH="chore/org-profile-sync"
+          PR_TITLE="chore(profile): sync org profile discussion & issue signals"
+          PR_BODY="$(cat <<'EOF'
+          <details>
+          <summary>简体中文</summary>
+
+          由 `org-sync.yml` 自动刷新 `profile/README.md` 与 `profile/README.zh-CN.md` 的 `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` 托管区块，通过 PR 合入 `main` 以留痕并经过完整 CI 门禁。
+
+          </details>
+
+          ## Summary
+
+          Automated refresh of the `<!-- AUTO:START -->` .. `<!-- AUTO:END -->` blocks in `profile/README.md` and `profile/README.zh-CN.md` by `org-sync.yml` via pull request (no direct push to `main`).
+
+          ## Verification
+
+          - [x] `pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run verify:docs && pnpm test`
+          - [x] `pnpm run sync`
+          EOF
+          )"
+
+          git checkout -B "$SYNC_BRANCH"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add profile/README.md profile/README.zh-CN.md
-          git commit -m "chore: sync org profile discussion & issue signals [skip ci]"
+          git commit -m "$PR_TITLE"
+
           AUTH_HEADER="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" push
+          REMOTE_SHA="$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" ls-remote --heads origin "$SYNC_BRANCH" | awk '{print $1}')"
+          if [ -n "$REMOTE_SHA" ]; then
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" push --force-with-lease="refs/heads/${SYNC_BRANCH}:${REMOTE_SHA}" origin "HEAD:refs/heads/${SYNC_BRANCH}"
+          else
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" push origin "HEAD:refs/heads/${SYNC_BRANCH}"
+          fi
+
+          PR_URL="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$SYNC_BRANCH" --state open --json url --jq '.[0].url // empty')"
+          if [ -n "$PR_URL" ]; then
+            gh pr edit "$PR_URL" --title "$PR_TITLE" --body "$PR_BODY"
+          else
+            PR_URL="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$SYNC_BRANCH" --title "$PR_TITLE" --body "$PR_BODY" --label "human:fast-track")"
+          fi
+          gh pr merge --auto --squash "$PR_URL" || echo "::notice::Auto-merge not enabled or requires maintainer approval for ${PR_URL}"
 
       - name: Verify live README ↔ Discussions / Issues parity across org
         env:
