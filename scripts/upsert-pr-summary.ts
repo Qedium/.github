@@ -389,14 +389,23 @@ export function selectTargetPrNumber(
   if (matches.size === 0) {
     throw new Error(`No pull request found for head SHA ${normalizedSha}`);
   }
-  if (matches.size > 1) {
-    const numbers = [...matches.keys()].sort((a, b) => a - b).join(', ');
-    throw new Error(
-      `Ambiguous PR lookup for head SHA ${normalizedSha}: associated with PRs #${numbers}`,
-    );
-  }
 
-  const resolved = [...matches.keys()][0];
+  let resolved: number | undefined;
+  if (matches.size > 1) {
+    const openMatches = [...matches.values()].filter(
+      (candidate) => candidate.state?.trim().toLowerCase() === 'open',
+    );
+    if (openMatches.length === 1 && openMatches[0] !== undefined) {
+      resolved = openMatches[0].number;
+    } else {
+      const numbers = [...matches.keys()].sort((a, b) => a - b).join(', ');
+      throw new Error(
+        `Ambiguous PR lookup for head SHA ${normalizedSha}: associated with PRs #${numbers}`,
+      );
+    }
+  } else {
+    resolved = [...matches.keys()][0];
+  }
   if (resolved === undefined) {
     throw new Error(`No pull request found for head SHA ${normalizedSha}`);
   }

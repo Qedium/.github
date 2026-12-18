@@ -220,6 +220,60 @@ describe('workflow_run trust boundary and head_sha -> PR reverse lookup', () => 
     expect(selectTargetPrNumber([{ number: 88, headSha: HEAD_SHA }], HEAD_SHA, 88)).toBe(88);
   });
 
+  it('prefers the sole open PR when multiple PRs share head_sha and fails closed on multiple open PRs', () => {
+    expect(
+      selectTargetPrNumber(
+        [
+          { number: 41, headSha: HEAD_SHA, state: 'closed' },
+          { number: 88, headSha: HEAD_SHA, state: 'open' },
+        ],
+        HEAD_SHA,
+      ),
+    ).toBe(88);
+
+    expect(
+      selectTargetPrNumber(
+        [
+          { number: 41, headSha: HEAD_SHA, state: 'closed' },
+          { number: 88, headSha: HEAD_SHA, state: 'open' },
+        ],
+        HEAD_SHA,
+        88,
+      ),
+    ).toBe(88);
+
+    expect(() =>
+      selectTargetPrNumber(
+        [
+          { number: 41, headSha: HEAD_SHA, state: 'closed' },
+          { number: 88, headSha: HEAD_SHA, state: 'open' },
+        ],
+        HEAD_SHA,
+        41,
+      ),
+    ).toThrow(/mismatch/);
+
+    expect(() =>
+      selectTargetPrNumber(
+        [
+          { number: 88, headSha: HEAD_SHA, state: 'open' },
+          { number: 89, headSha: HEAD_SHA, state: 'open' },
+        ],
+        HEAD_SHA,
+      ),
+    ).toThrow(/Ambiguous PR lookup/);
+
+    expect(() =>
+      selectTargetPrNumber(
+        [
+          { number: 41, headSha: HEAD_SHA, state: 'closed' },
+          { number: 42, headSha: HEAD_SHA, state: 'closed' },
+        ],
+        HEAD_SHA,
+      ),
+    ).toThrow(/Ambiguous PR lookup/);
+  });
+
   it('resolves workflow_run via API and rejects forged head_sha or mismatched run metadata', async () => {
     const client = new MockPrSummaryClient();
     client.workflowRuns.set(501, {
