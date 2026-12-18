@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BLOCKER_LABELS,
   classifyGateFiles,
   classifyPrForRefresh,
   evaluatePrRefresh,
+  parseLabelsArg,
   scopeForGateFile,
 } from './pr-refresh-policy.ts';
 
@@ -61,6 +63,59 @@ describe('classifyPrForRefresh & evaluatePrRefresh', () => {
         isCrossRepository: true,
       }).reason,
     ).toBe('cross-repo');
+  });
+
+  it('skips PRs with blocker labels case-insensitively and allows normal labels', () => {
+    expect(BLOCKER_LABELS).toContain('status:blocked');
+    expect(BLOCKER_LABELS).toContain('do-not-merge');
+
+    const blockedLower = evaluatePrRefresh({
+      gateFiles: ['.github/workflows/ci.yml'],
+      prFiles: ['src/app.ts'],
+      labels: ['enhancement', 'status:blocked'],
+    });
+    expect(blockedLower.shouldRefresh).toBe(false);
+    expect(blockedLower.reason).toBe('blocked-label');
+
+    const blockedMixedCase = evaluatePrRefresh({
+      gateFiles: ['.github/workflows/ci.yml'],
+      prFiles: ['src/app.ts'],
+      labels: ['DO-NOT-MERGE'],
+    });
+    expect(blockedMixedCase.shouldRefresh).toBe(false);
+    expect(blockedMixedCase.reason).toBe('blocked-label');
+
+    const statusBlockedMixedCase = evaluatePrRefresh({
+      gateFiles: ['.github/workflows/ci.yml'],
+      prFiles: ['src/app.ts'],
+      labels: ['Status:Blocked'],
+    });
+    expect(statusBlockedMixedCase.shouldRefresh).toBe(false);
+    expect(statusBlockedMixedCase.reason).toBe('blocked-label');
+
+    const normalLabels = evaluatePrRefresh({
+      gateFiles: ['.github/workflows/ci.yml'],
+      prFiles: ['src/app.ts'],
+      labels: ['enhancement', 'ci', 'ready-for-review'],
+    });
+    expect(normalLabels.shouldRefresh).toBe(true);
+    expect(normalLabels.reason).toBe('gate-upgrade-matches-pr');
+  });
+
+  it('parses CLI --labels CSV and --labels-json inputs', () => {
+    expect(parseLabelsArg('status:blocked, enhancement')).toEqual([
+      'status:blocked',
+      'enhancement',
+    ]);
+    expect(parseLabelsArg(undefined, '["do-not-merge", {"name": "ci"}]')).toEqual([
+      'do-not-merge',
+      'ci',
+    ]);
+    expect(parseLabelsArg('docs', '[{"name": "docs"}, "status:blocked"]')).toEqual([
+      'docs',
+      'status:blocked',
+    ]);
+    expect(parseLabelsArg(undefined, 'not-valid-json')).toEqual([]);
   });
 
   it('classifies empty PR file lists conservatively as all-scope', () => {

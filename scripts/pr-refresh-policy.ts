@@ -3,7 +3,7 @@
  * Qedium 组织级 CI 门禁分级刷新与新鲜度单源策略（零外部依赖，Node 24+ 原生运行）：
  * - 被可复用工作流 `.github/workflows/ci-refresh-open-prs.yml` 与各仓 PR 门禁共用；
  * - 只有当 base 分支上改动了 PR 实际会触发的 CI/CD 门禁，且在途 PR 属于受影响的分类、
- *   非草稿、非跨仓 fork 且无合并冲突时，才触发刷新或提醒。
+ *   非草稿、非跨仓 fork、无合并冲突且未打阻塞标签（`status:blocked` / `do-not-merge`）时，才触发刷新或提醒。
  */
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -13,6 +13,10 @@ import { pathToFileURL } from 'node:url';
 export type GateScope = 'all' | 'docs' | 'code';
 
 export const GATE_SCOPE_ORDER: readonly GateScope[] = ['all', 'docs', 'code'];
+
+export const BLOCKER_LABELS: readonly string[] = ['status:blocked', 'do-not-merge'];
+
+const BLOCKER_LABEL_SET = new Set(BLOCKER_LABELS.map((label) => label.toLowerCase()));
 
 const ZERO_SHA_RE = /^0+$/;
 
@@ -143,16 +147,54 @@ export function classifyPrForRefresh(prFiles: readonly string[]): PrClassificati
   };
 }
 
+/**
+ * 解析命令行传入的 `--labels`（逗号分隔）与 `--labels-json`（字符串数组或 `{name}` 对象数组）。
+ */
+export function parseLabelsArg(labelsCsv?: string, labelsJson?: string): string[] {
+  const result = new Set<string>();
+  if (labelsCsv) {
+    for (const part of labelsCsv.split(',')) {
+      const clean = part.trim();
+      if (clean) result.add(clean);
+    }
+  }
+  if (labelsJson) {
+    try {
+      const parsed: unknown = JSON.parse(labelsJson);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string') {
+            const clean = item.trim();
+            if (clean) result.add(clean);
+          } else if (
+            item !== null &&
+            typeof item === 'object' &&
+            'name' in item &&
+            typeof (item as { name?: unknown }).name === 'string'
+          ) {
+            const clean = (item as { name: string }).name.trim();
+            if (clean) result.add(clean);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed JSON labels input rather than crashing evaluation.
+    }
+  }
+  return [...result];
+}
+
 export interface EvaluatePrRefreshParams {
   readonly gateFiles: readonly string[];
   readonly prFiles: readonly string[];
   readonly isDraft?: boolean;
   readonly isCrossRepository?: boolean;
   readonly mergeable?: string;
+  readonly labels?: readonly string[];
 }
 
 /**
- * 综合 PR 状态（跨仓 / 草稿 / 冲突）与门禁作用域交集，判定是否需要同步并重跑。
+ * 综合 PR 状态（跨仓 / 草稿 / 冲突 / 阻塞标签）与门禁作用域交集，判定是否需要同步并重跑。
  */
 export function evaluatePrRefresh({
   gateFiles,
@@ -160,6 +202,7 @@ export function evaluatePrRefresh({
   isDraft = false,
   isCrossRepository = false,
   mergeable = 'MERGEABLE',
+  labels = [],
 }: EvaluatePrRefreshParams): RefreshDecision {
   const pr = classifyPrForRefresh(prFiles);
   const gate = classifyGateFiles(gateFiles);
@@ -188,6 +231,16 @@ export function evaluatePrRefresh({
     return {
       shouldRefresh: false,
       reason: 'conflicting',
+      category: pr.category,
+      matchedScopes: [],
+      gateScopes: gate.scopes,
+      matchedGateFiles: [],
+    };
+  }
+  if (labels.some((label) => BLOCKER_LABEL_SET.has(label.trim().toLowerCase()))) {
+    return {
+      shouldRefresh: false,
+      reason: 'blocked-label',
       category: pr.category,
       matchedScopes: [],
       gateScopes: gate.scopes,
@@ -294,6 +347,7 @@ function runShouldRefresh(flags: ReadonlyMap<string, string>, cwd: string): void
   const isDraft = flags.get('--draft') === 'true';
   const isCrossRepository = flags.get('--cross-repo') === 'true';
   const mergeable = flags.get('--mergeable') ?? 'MERGEABLE';
+  const labels = parseLabelsArg(flags.get('--labels'), flags.get('--labels-json'));
 
   const gateFiles =
     gateBase && !ZERO_SHA_RE.test(gateBase)
@@ -311,6 +365,7 @@ function runShouldRefresh(flags: ReadonlyMap<string, string>, cwd: string): void
     isDraft,
     isCrossRepository,
     mergeable,
+    labels,
   });
   console.log(JSON.stringify(verdict));
 }

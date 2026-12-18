@@ -38,6 +38,9 @@ jobs:
     name: Refresh Open PRs Affected by Base Gate Updates
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: ci-refresh-open-prs-${{ github.repository }}
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: write
@@ -79,19 +82,23 @@ jobs:
             --state open \
             --base "$BASE_BRANCH" \
             --limit 100 \
-            --json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeable)
+            --json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeable,labels)
 
           mapfile -t open_prs < <(printf '%s' "$prs_json" | node -e "
             const fs = require('node:fs');
             const prs = JSON.parse(fs.readFileSync(0, 'utf8'));
             for (const pr of prs) {
               if (pr.isCrossRepository) continue;
+              const labelNames = Array.isArray(pr.labels)
+                ? pr.labels.map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean)
+                : [];
               console.log([
                 pr.number,
                 pr.headRefName,
                 pr.headRefOid,
                 Boolean(pr.isDraft),
                 pr.mergeable || 'UNKNOWN',
+                JSON.stringify(labelNames),
               ].join('\t'));
             }
           ")
@@ -105,7 +112,7 @@ jobs:
           marker="<!-- gate-refresh:${short_sha} -->"
 
           for row in "${open_prs[@]}"; do
-            IFS=$'\t' read -r pr_num head_ref head_oid is_draft mergeable <<< "$row"
+            IFS=$'\t' read -r pr_num head_ref head_oid is_draft mergeable labels_json <<< "$row"
             git fetch --no-tags origin "+refs/heads/${head_ref}:refs/remotes/origin/${head_ref}" >/dev/null 2>&1 || true
 
             if git merge-base --is-ancestor "$TARGET_SHA" "$head_oid" 2>/dev/null; then
@@ -120,7 +127,8 @@ jobs:
               --base-ref "$TARGET_SHA" \
               --pr-head "$head_oid" \
               --draft "$is_draft" \
-              --mergeable "$mergeable")
+              --mergeable "$mergeable" \
+              --labels-json "$labels_json")
 
             IFS=$'\t' read -r should_refresh pr_category reason matched_scopes < <(
               printf '%s' "$decision_json" | node -e "

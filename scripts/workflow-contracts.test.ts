@@ -50,4 +50,15 @@ describe('control-plane workflow security & PR-only contracts', () => {
     expect(content).toContain('blockingRefs');
     expect(content).toContain('--disable-auto');
   });
+
+  it('ci-refresh-open-prs.yml configures concurrency queue lock and passes PR labels to pr-refresh-policy.ts', () => {
+    const content = readWorkflow('ci-refresh-open-prs.yml');
+    expect(content).toMatch(
+      /concurrency:\s*\n\s+group:\s*ci-refresh-open-prs-\$\{\{\s*github\.repository\s*\}\}\s*\n\s+cancel-in-progress:\s*false\b/,
+    );
+    expect(content).toContain(
+      '--json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeable,labels',
+    );
+    expect(content).toContain('--labels-json "$labels_json"');
+  });
 });
