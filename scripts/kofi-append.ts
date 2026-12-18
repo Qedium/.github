@@ -6,17 +6,26 @@
  * - `repository_dispatch` (event_type: kofi) from `infra/kofi-relay/worker.js`,
  *   which already validated the Ko-fi token and normalised the payload;
  * - an optional manual `workflow_dispatch` input carrying a raw Ko-fi payload,
- *   which is validated here against `KOFI_VERIFICATION_TOKEN`.
+ *   which is validated here against `KOFI_VERIFICATION_TOKEN` and hashed with
+ *   `HMAC-SHA256(SPONSOR_KEY_PEPPER, ...)`.
+ *
+ * Migration note (unsalted SHA-256 → HMAC-SHA256):
+ *   Previously `sponsorKey` used unsalted `SHA-256("private:email:" + email)`,
+ *   which could be reversed by dictionary lookup in a public repository.
+ *   `sponsorkit/kofi-events.json` contained zero events at migration time, so
+ *   no historical key migration was needed. Configure `SPONSOR_KEY_PEPPER`
+ *   with the same random secret in both Cloudflare Worker secrets and GitHub
+ *   Actions repository secrets.
  *
  * Events are de-duplicated by `message_id`, so retries are safe.
  *
  * Zero dependencies; executed by Node's native TypeScript strip in CI.
  *
  * Usage:
- *   KOFI_EVENT='...' [KOFI_VERIFICATION_TOKEN='...'] node scripts/kofi-append.ts
+ *   KOFI_EVENT='...' [KOFI_VERIFICATION_TOKEN='...' SPONSOR_KEY_PEPPER='...'] node scripts/kofi-append.ts
  */
 
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { mkdir } from 'node:fs/promises';
@@ -145,6 +154,10 @@ function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
+function hmacSha256Hex(pepper: string, value: string): string {
+  return createHmac('sha256', pepper).update(value).digest('hex');
+}
+
 function tokensEqual(actual: string, expected: string): boolean {
   return timingSafeEqual(
     Buffer.from(sha256Hex(actual), 'utf8'),
@@ -152,7 +165,7 @@ function tokensEqual(actual: string, expected: string): boolean {
   );
 }
 
-function normalise(raw: KofiWebhookPayload): StoredKofiEvent {
+function normalise(raw: KofiWebhookPayload, sponsorKeyPepper: string): StoredKofiEvent {
   const type = text(raw.type) || 'Tip';
   const isPublic = toBoolean(raw.is_public);
   const messageId = text(raw.message_id);
@@ -160,7 +173,7 @@ function normalise(raw: KofiWebhookPayload): StoredKofiEvent {
   const identity = email ? `email:${email}` : `event:${messageId}`;
   return {
     messageId,
-    sponsorKey: sha256Hex(`${isPublic ? 'public' : 'private'}:${identity}`),
+    sponsorKey: hmacSha256Hex(sponsorKeyPepper, `${isPublic ? 'public' : 'private'}:${identity}`),
     timestamp: new Date(text(raw.timestamp)).toISOString(),
     type,
     isPublic,
@@ -178,6 +191,7 @@ export async function appendEvent(
   rawEnv: string | undefined,
   verificationToken: string | undefined,
   dataFile: URL | string = DEFAULT_DATA_FILE,
+  sponsorKeyPepper: string | undefined = process.env.SPONSOR_KEY_PEPPER,
 ): Promise<void> {
   if (!rawEnv || !rawEnv.trim()) {
     console.log('[kofi] no event payload; skipping');
@@ -199,6 +213,10 @@ export async function appendEvent(
     if (!expectedToken) {
       throw new Error('KOFI_VERIFICATION_TOKEN is required to verify raw Ko-fi payloads');
     }
+    const pepper = sponsorKeyPepper?.trim();
+    if (!pepper) {
+      throw new Error('SPONSOR_KEY_PEPPER is required to hash raw Ko-fi sponsor keys');
+    }
     const actualToken = text(record.verification_token);
     if (!actualToken || !tokensEqual(actualToken, expectedToken)) {
       throw new Error('Ko-fi verification token mismatch');
@@ -206,7 +224,7 @@ export async function appendEvent(
     if (!text(record.message_id) || !Number.isFinite(Date.parse(text(record.timestamp)))) {
       throw new Error('Ko-fi payload is missing message_id or has an invalid timestamp');
     }
-    event = normalise(record);
+    event = normalise(record, pepper);
     if (!isStoredKofiEvent(event)) throw new Error('Ko-fi payload could not be normalised');
   }
 
@@ -227,10 +245,13 @@ export async function appendEvent(
 
 const entry = process.argv[1];
 if (entry && import.meta.url === pathToFileURL(entry).href) {
-  appendEvent(process.env.KOFI_EVENT, process.env.KOFI_VERIFICATION_TOKEN).catch(
-    (error: unknown) => {
-      console.error(`[kofi] failed: ${error instanceof Error ? error.message : String(error)}`);
-      process.exitCode = 1;
-    },
-  );
+  appendEvent(
+    process.env.KOFI_EVENT,
+    process.env.KOFI_VERIFICATION_TOKEN,
+    DEFAULT_DATA_FILE,
+    process.env.SPONSOR_KEY_PEPPER,
+  ).catch((error: unknown) => {
+    console.error(`[kofi] failed: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  });
 }

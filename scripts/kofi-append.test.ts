@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { appendEvent, readStore, type StoredKofiEvent } from './kofi-append.ts';
 import worker from '../infra/kofi-relay/worker.js';
 
+const TEST_PEPPER = 'test-pepper-do-not-use-in-prod';
 const tempDirs: string[] = [];
 
 async function makeTempStore(): Promise<string> {
@@ -50,7 +52,7 @@ describe('kofi-append', () => {
     expect(store.events.map((e) => e.messageId)).toEqual(['msg-1', 'msg-2']);
   });
 
-  it('parses form-urlencoded raw Ko-fi payloads with numeric amounts and anonymises private sponsors', async () => {
+  it('parses form-urlencoded raw Ko-fi payloads and hashes sponsorKey with HMAC-SHA256', async () => {
     const storePath = await makeTempStore();
     const rawPayload = {
       verification_token: 'secret-tok',
@@ -59,7 +61,7 @@ describe('kofi-append', () => {
       type: 'Subscription',
       is_public: false,
       from_name: 'ShouldNotLeak',
-      email: 'donor@example.com',
+      email: 'Donor@Example.com',
       amount: 5,
       currency: 'eur',
       is_subscription_payment: true,
@@ -69,7 +71,7 @@ describe('kofi-append', () => {
     };
     const body = new URLSearchParams({ data: JSON.stringify(rawPayload) }).toString();
 
-    await appendEvent(body, 'secret-tok', storePath);
+    await appendEvent(body, 'secret-tok', storePath, TEST_PEPPER);
 
     const store = await readStore(storePath);
     expect(store.events).toHaveLength(1);
@@ -80,9 +82,13 @@ describe('kofi-append', () => {
     expect(saved.isPublic).toBe(false);
     expect(saved.isSubscriptionPayment).toBe(true);
     expect(saved.tierName).toBe('Supporter');
+    const expectedKey = createHmac('sha256', TEST_PEPPER)
+      .update('private:email:donor@example.com')
+      .digest('hex');
+    expect(saved.sponsorKey).toBe(expectedKey);
   });
 
-  it('rejects raw payloads when verification token is missing or mismatched', async () => {
+  it('rejects raw payloads when verification token or pepper is missing or mismatched', async () => {
     const storePath = await makeTempStore();
     const raw = JSON.stringify({
       verification_token: 'tok-a',
@@ -91,35 +97,65 @@ describe('kofi-append', () => {
       amount: '3.00',
     });
 
-    await expect(appendEvent(raw, undefined, storePath)).rejects.toThrow(
+    await expect(appendEvent(raw, undefined, storePath, TEST_PEPPER)).rejects.toThrow(
       /KOFI_VERIFICATION_TOKEN is required/,
     );
-    await expect(appendEvent(raw, 'tok-b', storePath)).rejects.toThrow(/token mismatch/);
+    await expect(appendEvent(raw, 'tok-a', storePath, '')).rejects.toThrow(
+      /SPONSOR_KEY_PEPPER is required/,
+    );
+    await expect(appendEvent(raw, 'tok-b', storePath, TEST_PEPPER)).rejects.toThrow(
+      /token mismatch/,
+    );
   });
 });
 
 describe('kofi-relay worker', () => {
   const validEnv = {
     KOFI_VERIFICATION_TOKEN: 'verify-123',
+    SPONSOR_KEY_PEPPER: TEST_PEPPER,
     GITHUB_TOKEN: 'ghp-secret',
     GITHUB_OWNER: 'Qedium',
     GITHUB_REPO: '.github',
   };
 
-  it('responds 200 to GET health checks', async () => {
+  it('responds 200 to GET health checks with security headers', async () => {
     const res = await worker.fetch(new Request('https://relay.example.com/', { method: 'GET' }));
     expect(res.status).toBe(200);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('cache-control')).toBe('no-store');
     await expect(res.json()).resolves.toEqual({ ok: true, service: 'qedium-kofi-relay' });
   });
 
-  it('returns 500 when required worker bindings are missing', async () => {
+  it('returns sanitized 500 when required worker bindings are missing', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const res = await worker.fetch(
       new Request('https://relay.example.com/', { method: 'POST', body: '{}' }),
       { KOFI_VERIFICATION_TOKEN: 'verify-123' },
     );
     expect(res.status).toBe(500);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('cache-control')).toBe('no-store');
     const body = (await res.json()) as { error: string };
-    expect(body.error).toContain('GITHUB_TOKEN');
+    expect(body.error).toBe('Relay misconfigured');
+    expect(body.error).not.toContain('GITHUB_TOKEN');
+    expect(body.error).not.toContain('SPONSOR_KEY_PEPPER');
+    expect(errorSpy).toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
+  it('returns 413 when request body exceeds 64 KiB', async () => {
+    const largeBody = 'a'.repeat(64 * 1024 + 1);
+    const res = await worker.fetch(
+      new Request('https://relay.example.com/', {
+        method: 'POST',
+        body: largeBody,
+      }),
+      validEnv,
+    );
+    expect(res.status).toBe(413);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    await expect(res.json()).resolves.toEqual({ error: 'Request body too large' });
   });
 
   it('returns 401 when Ko-fi verification token does not match', async () => {
@@ -137,7 +173,7 @@ describe('kofi-relay worker', () => {
     expect(res.status).toBe(401);
   });
 
-  it('normalises valid webhooks and sends repository_dispatch to GitHub', async () => {
+  it('normalises valid webhooks with HMAC-SHA256 sponsorKey and dispatches to GitHub', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -146,8 +182,9 @@ describe('kofi-relay worker', () => {
       message_id: 'm-ok',
       timestamp: '2026-12-01T06:00:00Z',
       type: 'Donation',
-      is_public: true,
+      is_public: false,
       from_name: 'Ada',
+      email: 'ada@example.com',
       amount: 15,
       currency: 'usd',
       is_subscription_payment: false,
@@ -162,6 +199,8 @@ describe('kofi-relay worker', () => {
     );
 
     expect(res.status).toBe(200);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('cache-control')).toBe('no-store');
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://api.github.com/repos/Qedium/.github/dispatches');
@@ -171,10 +210,14 @@ describe('kofi-relay worker', () => {
     };
     expect(dispatched.event_type).toBe('kofi');
     expect(dispatched.client_payload.event.amount).toBe(15);
-    expect(dispatched.client_payload.event.fromName).toBe('Ada');
+    expect(dispatched.client_payload.event.fromName).toBe('Private Sponsor');
+    expect(dispatched.client_payload.event.sponsorKey).toBe(
+      createHmac('sha256', TEST_PEPPER).update('private:email:ada@example.com').digest('hex'),
+    );
   });
 
-  it('returns 502 when GitHub dispatch API fails', async () => {
+  it('returns sanitized 502 when GitHub dispatch API fails', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(new Response('Bad credentials', { status: 401 })),
@@ -193,5 +236,9 @@ describe('kofi-relay worker', () => {
       validEnv,
     );
     expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: string; detail?: string };
+    expect(body).toEqual({ error: 'Upstream dispatch failed' });
+    expect(errorSpy).toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 });
