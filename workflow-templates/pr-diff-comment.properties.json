@@ -1,0 +1,6 @@
+{
+  "name": "Qedium PR Diff Commenter",
+  "description": "Elevated workflow_run consumer that calls the SHA-pinned Qedium pure-API PR diff control-plane workflow without checking out PR code.",
+  "iconName": "comment-discussion",
+  "categories": ["CI", "Security"]
+}

@@ -1,0 +1,22 @@
+name: PR Diff Summary
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-diff-summary-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-diff-summary:
+    name: Signal Zero-Checkout PR Diff Control Plane
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: No-op trusted trigger (never checks out or executes PR code)
+        run: |
+          echo "PR diff classification is computed by the trusted Qedium control-plane workflow via GitHub API only (head_sha -> commits/{sha}/pulls -> pulls/{num}/files)."
