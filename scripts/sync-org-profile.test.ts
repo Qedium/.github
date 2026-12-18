@@ -10,6 +10,8 @@ import {
   renderBlock,
   replaceBlock,
   sanitize,
+  DOC_TAVERN_ARCHIVE_URL,
+  canonicalDiscussionUrl,
   selectDiscussions,
   type OrgDiscussion,
   type OrgIssue,
@@ -164,5 +166,39 @@ describe('replaceBlock', () => {
     expect(() => replaceBlock(`${END}\ntext\n${START}\n`, renderBlock('en', []), 'a.md')).toThrow(
       /out of order/,
     );
+  });
+});
+
+describe('Doc Tavern archive filtering & compact entry', () => {
+  it('excludes Doc Tavern and locked archive discussions so core discussions are never crowded out', () => {
+    const selected = selectDiscussions([
+      {
+        repo: 'lean-init-ide',
+        number: 269,
+        title: '[Doc Tavern] audit',
+        url: 'https://github.com/orgs/Qedium/discussions/269',
+        category: 'Doc Tavern（文档酒馆）',
+        updated_at: '2026-12-18T00:00:00Z',
+        locked: true,
+      },
+      {
+        repo: 'lean-init-ide',
+        number: 74,
+        title: 'Roadmap & Public TODO',
+        url: canonicalDiscussionUrl(74),
+        category: 'Announcements',
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+    ]);
+    expect(selected.map((d) => d.number)).toEqual([74]);
+  });
+
+  it('renders a compact Doc Tavern archive link in both English and Chinese profile blocks', () => {
+    const en = renderBlock('en', [], []);
+    const zh = renderBlock('zh', [], []);
+    expect(en).toContain(DOC_TAVERN_ARCHIVE_URL);
+    expect(en).toContain('Audit archive:');
+    expect(zh).toContain(DOC_TAVERN_ARCHIVE_URL);
+    expect(zh).toContain('审计归档：');
   });
 });
