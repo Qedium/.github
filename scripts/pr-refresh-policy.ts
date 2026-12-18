@@ -3,9 +3,11 @@
  * Qedium 组织级 CI 门禁分级刷新与新鲜度单源策略（零外部依赖，Node 24+ 原生运行）：
  * - 被可复用工作流 `.github/workflows/ci-refresh-open-prs.yml` 与各仓 PR 门禁共用；
  * - 只有当 base 分支上改动了 PR 实际会触发的 CI/CD 门禁，且在途 PR 属于受影响的分类、
- *   非草稿、非跨仓 fork 且无合并冲突时，才触发刷新或提醒。
+ *   非草稿、非跨仓 fork、无合并冲突、未打阻塞标签（`status:blocked` / `do-not-merge`）
+ *   且未处于 `Blocked by` / `Depends on` 循环依赖中时，才触发刷新或提醒。
  */
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
@@ -14,7 +16,17 @@ export type GateScope = 'all' | 'docs' | 'code';
 
 export const GATE_SCOPE_ORDER: readonly GateScope[] = ['all', 'docs', 'code'];
 
+export const BLOCKER_LABELS: readonly string[] = ['status:blocked', 'do-not-merge'];
+
+const BLOCKER_LABEL_SET = new Set(BLOCKER_LABELS.map((label) => label.toLowerCase()));
+
 const ZERO_SHA_RE = /^0+$/;
+
+const FENCED_CODE_BLOCK_RE =
+  /(^|\r?\n)[ \t]*(`{3,}|~{3,})[^\r\n]*\r?\n[\s\S]*?(?:\r?\n[ \t]*\2[ \t]*(?=\r?\n|$)|$)/g;
+const BLOCKING_CLAUSE_RE =
+  /\b(?:blocked\s+by|depends\s+on)\b\s*:?\s*((?:#[0-9]+(?:\s*(?:,|&|\band\b)\s*#[0-9]+)*))/gi;
+const ISSUE_NUMBER_RE = /#([0-9]+)\b/g;
 
 const ALL_SCOPE_EXACT = new Set([
   '.github/workflows/ci.yml',
@@ -62,6 +74,181 @@ export interface RefreshDecision {
   readonly matchedScopes: readonly GateScope[];
   readonly gateScopes: readonly GateScope[];
   readonly matchedGateFiles: readonly string[];
+}
+
+export interface DependencyPrInput {
+  readonly number: number;
+  readonly body?: string | null;
+  readonly isDraft?: boolean;
+}
+
+export interface DependencyCycle {
+  readonly nodes: readonly number[];
+  readonly display: string;
+  readonly key: string;
+}
+
+export interface CycleAffectedPr {
+  readonly number: number;
+  readonly isDraft: boolean;
+  readonly cycles: readonly string[];
+  readonly marker: string;
+}
+
+export interface DependencyCycleReport {
+  readonly cycles: readonly DependencyCycle[];
+  readonly affectedPrs: readonly CycleAffectedPr[];
+}
+
+/**
+ * 解析 PR 正文中的 `Blocked by #N` / `Depends on #N` 依赖编号（大小写不敏感、支持多行、忽略 Markdown 围栏代码块）。
+ */
+export function parseBlockedByRefs(body: string): number[] {
+  const cleaned = body.replace(FENCED_CODE_BLOCK_RE, '$1');
+  const nums = new Set<number>();
+  for (const clauseMatch of cleaned.matchAll(BLOCKING_CLAUSE_RE)) {
+    const refList = clauseMatch[1] ?? '';
+    for (const numMatch of refList.matchAll(ISSUE_NUMBER_RE)) {
+      const n = Number.parseInt(numMatch[1] ?? '', 10);
+      if (Number.isSafeInteger(n) && n > 0) nums.add(n);
+    }
+  }
+  return [...nums].sort((a, b) => a - b);
+}
+
+/**
+ * 在开放 PR 集合中构建有向依赖图并执行对称 DFS 环检测（含自环、二元环与多元环）。
+ * 每个环按最小 PR 编号旋转归一化并去重；所有参与任意环的 PR 均被对称收录并生成确定性去重标记。
+ */
+export function detectDependencyCycles(prs: readonly DependencyPrInput[]): DependencyCycleReport {
+  const openPrMap = new Map<number, { readonly number: number; readonly isDraft: boolean }>();
+  const rawBodies = new Map<number, string>();
+
+  for (const pr of prs) {
+    if (!Number.isSafeInteger(pr.number) || pr.number <= 0) continue;
+    openPrMap.set(pr.number, {
+      number: pr.number,
+      isDraft: Boolean(pr.isDraft),
+    });
+    rawBodies.set(pr.number, typeof pr.body === 'string' ? pr.body : '');
+  }
+
+  const openPrNumbers = [...openPrMap.keys()].sort((a, b) => a - b);
+  const adj = new Map<number, readonly number[]>();
+  const revAdj = new Map<number, number[]>();
+
+  for (const num of openPrNumbers) {
+    revAdj.set(num, []);
+  }
+
+  for (const num of openPrNumbers) {
+    const targets = parseBlockedByRefs(rawBodies.get(num) ?? '').filter((target) =>
+      openPrMap.has(target),
+    );
+    adj.set(num, targets);
+    for (const target of targets) {
+      revAdj.get(target)?.push(num);
+    }
+  }
+
+  const cycleMap = new Map<string, DependencyCycle>();
+
+  const recordCycle = (nodes: readonly number[]): void => {
+    if (nodes.length === 0) return;
+    let minIdx = 0;
+    for (let i = 1; i < nodes.length; i += 1) {
+      if ((nodes[i] ?? 0) < (nodes[minIdx] ?? 0)) {
+        minIdx = i;
+      }
+    }
+    const rotated = [...nodes.slice(minIdx), ...nodes.slice(0, minIdx)];
+    const key = rotated.join('-');
+    if (cycleMap.has(key)) return;
+    const first = rotated[0];
+    if (first === undefined) return;
+    const display = [...rotated, first].map((n) => `#${n}`).join(' -> ');
+    cycleMap.set(key, { nodes: rotated, display, key });
+  };
+
+  for (const start of openPrNumbers) {
+    // Reverse BFS restricted to nodes >= start to prune branches that cannot return to start.
+    const canReachStart = new Set<number>([start]);
+    const queue: number[] = [start];
+    for (let qi = 0; qi < queue.length; qi += 1) {
+      const curr = queue[qi];
+      if (curr === undefined) continue;
+      for (const prev of revAdj.get(curr) ?? []) {
+        if (prev >= start && !canReachStart.has(prev)) {
+          canReachStart.add(prev);
+          queue.push(prev);
+        }
+      }
+    }
+
+    const startTargets = adj.get(start) ?? [];
+    if (
+      !startTargets.some(
+        (target) => target === start || (target > start && canReachStart.has(target)),
+      )
+    ) {
+      continue;
+    }
+
+    const path: number[] = [start];
+    const inPath = new Set<number>([start]);
+
+    const dfs = (curr: number): void => {
+      for (const next of adj.get(curr) ?? []) {
+        if (next === start) {
+          recordCycle(path);
+        } else if (next > start && canReachStart.has(next) && !inPath.has(next)) {
+          inPath.add(next);
+          path.push(next);
+          dfs(next);
+          path.pop();
+          inPath.delete(next);
+        }
+      }
+    };
+
+    dfs(start);
+  }
+
+  const cycles = [...cycleMap.values()].sort((a, b) => {
+    const len = Math.min(a.nodes.length, b.nodes.length);
+    for (let i = 0; i < len; i += 1) {
+      const diff = (a.nodes[i] ?? 0) - (b.nodes[i] ?? 0);
+      if (diff !== 0) return diff;
+    }
+    return a.nodes.length - b.nodes.length;
+  });
+
+  const prCyclesMap = new Map<number, DependencyCycle[]>();
+  for (const cycle of cycles) {
+    for (const num of cycle.nodes) {
+      const list = prCyclesMap.get(num);
+      if (list) {
+        list.push(cycle);
+      } else {
+        prCyclesMap.set(num, [cycle]);
+      }
+    }
+  }
+
+  const affectedPrs: CycleAffectedPr[] = [...prCyclesMap.keys()]
+    .sort((a, b) => a - b)
+    .map((num) => {
+      const prCycles = prCyclesMap.get(num) ?? [];
+      const keys = prCycles.map((c) => c.key).sort();
+      return {
+        number: num,
+        isDraft: openPrMap.get(num)?.isDraft ?? false,
+        cycles: prCycles.map((c) => c.display),
+        marker: `<!-- dep-cycle:${keys.join(',')} -->`,
+      };
+    });
+
+  return { cycles, affectedPrs };
 }
 
 /**
@@ -143,16 +330,54 @@ export function classifyPrForRefresh(prFiles: readonly string[]): PrClassificati
   };
 }
 
+/**
+ * 解析命令行传入的 `--labels`（逗号分隔）与 `--labels-json`（字符串数组或 `{name}` 对象数组）。
+ */
+export function parseLabelsArg(labelsCsv?: string, labelsJson?: string): string[] {
+  const result = new Set<string>();
+  if (labelsCsv) {
+    for (const part of labelsCsv.split(',')) {
+      const clean = part.trim();
+      if (clean) result.add(clean);
+    }
+  }
+  if (labelsJson) {
+    try {
+      const parsed: unknown = JSON.parse(labelsJson);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string') {
+            const clean = item.trim();
+            if (clean) result.add(clean);
+          } else if (
+            item !== null &&
+            typeof item === 'object' &&
+            'name' in item &&
+            typeof (item as { name?: unknown }).name === 'string'
+          ) {
+            const clean = (item as { name: string }).name.trim();
+            if (clean) result.add(clean);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed JSON labels input rather than crashing evaluation.
+    }
+  }
+  return [...result];
+}
+
 export interface EvaluatePrRefreshParams {
   readonly gateFiles: readonly string[];
   readonly prFiles: readonly string[];
   readonly isDraft?: boolean;
   readonly isCrossRepository?: boolean;
   readonly mergeable?: string;
+  readonly labels?: readonly string[];
 }
 
 /**
- * 综合 PR 状态（跨仓 / 草稿 / 冲突）与门禁作用域交集，判定是否需要同步并重跑。
+ * 综合 PR 状态（跨仓 / 草稿 / 冲突 / 阻塞标签）与门禁作用域交集，判定是否需要同步并重跑。
  */
 export function evaluatePrRefresh({
   gateFiles,
@@ -160,6 +385,7 @@ export function evaluatePrRefresh({
   isDraft = false,
   isCrossRepository = false,
   mergeable = 'MERGEABLE',
+  labels = [],
 }: EvaluatePrRefreshParams): RefreshDecision {
   const pr = classifyPrForRefresh(prFiles);
   const gate = classifyGateFiles(gateFiles);
@@ -188,6 +414,16 @@ export function evaluatePrRefresh({
     return {
       shouldRefresh: false,
       reason: 'conflicting',
+      category: pr.category,
+      matchedScopes: [],
+      gateScopes: gate.scopes,
+      matchedGateFiles: [],
+    };
+  }
+  if (labels.some((label) => BLOCKER_LABEL_SET.has(label.trim().toLowerCase()))) {
+    return {
+      shouldRefresh: false,
+      reason: 'blocked-label',
       category: pr.category,
       matchedScopes: [],
       gateScopes: gate.scopes,
@@ -294,6 +530,7 @@ function runShouldRefresh(flags: ReadonlyMap<string, string>, cwd: string): void
   const isDraft = flags.get('--draft') === 'true';
   const isCrossRepository = flags.get('--cross-repo') === 'true';
   const mergeable = flags.get('--mergeable') ?? 'MERGEABLE';
+  const labels = parseLabelsArg(flags.get('--labels'), flags.get('--labels-json'));
 
   const gateFiles =
     gateBase && !ZERO_SHA_RE.test(gateBase)
@@ -311,8 +548,34 @@ function runShouldRefresh(flags: ReadonlyMap<string, string>, cwd: string): void
     isDraft,
     isCrossRepository,
     mergeable,
+    labels,
   });
   console.log(JSON.stringify(verdict));
+}
+
+function runDetectCycles(flags: ReadonlyMap<string, string>): void {
+  const raw = flags.get('--prs-json') ?? readFileSync(0, 'utf8');
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    console.log(JSON.stringify({ cycles: [], affectedPrs: [] }));
+    return;
+  }
+  const parsed: unknown = JSON.parse(trimmed);
+  if (!Array.isArray(parsed)) {
+    throw new Error('Expected JSON array of PR objects for --detect-cycles');
+  }
+  const prs: DependencyPrInput[] = [];
+  for (const item of parsed) {
+    if (item === null || typeof item !== 'object') continue;
+    const record = item as Record<string, unknown>;
+    if (typeof record.number !== 'number') continue;
+    prs.push({
+      number: record.number,
+      body: typeof record.body === 'string' ? record.body : undefined,
+      isDraft: Boolean(record.isDraft),
+    });
+  }
+  console.log(JSON.stringify(detectDependencyCycles(prs)));
 }
 
 const isDirectRun =
@@ -325,8 +588,12 @@ if (isDirectRun) {
     runCheckFreshness(flags, cwd);
   } else if (flags.has('--should-refresh')) {
     runShouldRefresh(flags, cwd);
+  } else if (flags.has('--detect-cycles')) {
+    runDetectCycles(flags);
   } else {
-    console.error('Usage: pr-refresh-policy.ts --check-freshness | --should-refresh');
+    console.error(
+      'Usage: pr-refresh-policy.ts --check-freshness | --should-refresh | --detect-cycles',
+    );
     process.exit(2);
   }
 }

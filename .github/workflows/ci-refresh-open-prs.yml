@@ -38,6 +38,9 @@ jobs:
     name: Refresh Open PRs Affected by Base Gate Updates
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: ci-refresh-open-prs-${{ github.repository }}
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: write
@@ -79,19 +82,74 @@ jobs:
             --state open \
             --base "$BASE_BRANCH" \
             --limit 100 \
-            --json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeable)
+            --json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeable,labels,body)
+
+          cycle_json=$(printf '%s' "$prs_json" | node .qedium-control-plane/scripts/pr-refresh-policy.ts --detect-cycles)
+
+          mapfile -t cycle_displays < <(printf '%s' "$cycle_json" | node -e "
+            const fs = require('node:fs');
+            const report = JSON.parse(fs.readFileSync(0, 'utf8'));
+            for (const cycle of report.cycles || []) {
+              console.log(cycle.display);
+            }
+          ")
+
+          for cycle_display in "${cycle_displays[@]}"; do
+            echo "::warning::Dependency cycle detected: ${cycle_display}"
+          done
+
+          declare -A cycle_pr_set=()
+          mapfile -t cycle_affected_prs < <(printf '%s' "$cycle_json" | node -e "
+            const fs = require('node:fs');
+            const report = JSON.parse(fs.readFileSync(0, 'utf8'));
+            for (const pr of report.affectedPrs || []) {
+              console.log([
+                pr.number,
+                Boolean(pr.isDraft),
+                pr.marker,
+                (pr.cycles || []).join('; '),
+              ].join('\t'));
+            }
+          ")
+
+          for cycle_row in "${cycle_affected_prs[@]}"; do
+            IFS=$'\t' read -r cycle_pr_num cycle_is_draft cycle_marker cycle_list <<< "$cycle_row"
+            cycle_pr_set["$cycle_pr_num"]=1
+
+            if [ "$cycle_is_draft" != "true" ]; then
+              echo "Converting cycle-affected PR #${cycle_pr_num} to Draft..."
+              gh pr ready --undo "$cycle_pr_num" --repo "$REPO" >/dev/null 2>&1 || echo "::warning::Failed to convert PR #${cycle_pr_num} to Draft."
+            fi
+
+            existing_cycle_comments=$(gh api "repos/${REPO}/issues/${cycle_pr_num}/comments" --jq '.[].body' 2>/dev/null || true)
+            if printf '%s' "$existing_cycle_comments" | grep -Fq "$cycle_marker"; then
+              echo "PR #${cycle_pr_num} already has dependency cycle reminder; skipping comment."
+            else
+              cycle_comment_body="${cycle_marker}
+          Dependency cycle detected in \`Blocked by\` / \`Depends on\` declarations: \`${cycle_list}\`.
+
+          All PRs participating in this cycle have been converted to **Draft** without modifying any PR body. Please resolve the circular dependency manually and mark the ready PR(s) as ready for review.
+
+          检测到 \`Blocked by\` / \`Depends on\` 存在循环依赖：\`${cycle_list}\`。循环中的所有 PR 已统一转为 **Draft**（未自动修改任何 PR 正文），请人工解除循环依赖后再将对应 PR 标记为 Ready for review。"
+              gh pr comment "$cycle_pr_num" --repo "$REPO" --body "$cycle_comment_body" >/dev/null 2>&1 || echo "::warning::Failed to post cycle reminder on PR #${cycle_pr_num}."
+            fi
+          done
 
           mapfile -t open_prs < <(printf '%s' "$prs_json" | node -e "
             const fs = require('node:fs');
             const prs = JSON.parse(fs.readFileSync(0, 'utf8'));
             for (const pr of prs) {
               if (pr.isCrossRepository) continue;
+              const labelNames = Array.isArray(pr.labels)
+                ? pr.labels.map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean)
+                : [];
               console.log([
                 pr.number,
                 pr.headRefName,
                 pr.headRefOid,
                 Boolean(pr.isDraft),
                 pr.mergeable || 'UNKNOWN',
+                JSON.stringify(labelNames),
               ].join('\t'));
             }
           ")
@@ -105,7 +163,13 @@ jobs:
           marker="<!-- gate-refresh:${short_sha} -->"
 
           for row in "${open_prs[@]}"; do
-            IFS=$'\t' read -r pr_num head_ref head_oid is_draft mergeable <<< "$row"
+            IFS=$'\t' read -r pr_num head_ref head_oid is_draft mergeable labels_json <<< "$row"
+
+            if [ -n "${cycle_pr_set[$pr_num]:-}" ]; then
+              echo "PR #${pr_num} (${head_ref}) skipped (reason=dependency-cycle)."
+              continue
+            fi
+
             git fetch --no-tags origin "+refs/heads/${head_ref}:refs/remotes/origin/${head_ref}" >/dev/null 2>&1 || true
 
             if git merge-base --is-ancestor "$TARGET_SHA" "$head_oid" 2>/dev/null; then
@@ -120,7 +184,8 @@ jobs:
               --base-ref "$TARGET_SHA" \
               --pr-head "$head_oid" \
               --draft "$is_draft" \
-              --mergeable "$mergeable")
+              --mergeable "$mergeable" \
+              --labels-json "$labels_json")
 
             IFS=$'\t' read -r should_refresh pr_category reason matched_scopes < <(
               printf '%s' "$decision_json" | node -e "
