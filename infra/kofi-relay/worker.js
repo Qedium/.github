@@ -10,17 +10,30 @@
  *
  * Required environment (Worker → Settings → Variables and Secrets):
  *   KOFI_VERIFICATION_TOKEN  Ko-fi → Settings → API/Webhooks → Verification token
+ *   SPONSOR_KEY_PEPPER       Random high-entropy secret used for HMAC-SHA256 sponsor keys
  *   GITHUB_TOKEN             fine-grained PAT, Qedium/.github, Contents: write
  *   GITHUB_OWNER             Qedium
  *   GITHUB_REPO              .github
+ *
+ * Migration note (unsalted SHA-256 → HMAC-SHA256):
+ *   Previously `sponsorKey` used unsalted `SHA-256("private:email:" + email)`,
+ *   which was vulnerable to dictionary reversal in a public repo. It now uses
+ *   `HMAC-SHA256(SPONSOR_KEY_PEPPER, "<visibility>:<identity>")`.
+ *   `sponsorkit/kofi-events.json` contained zero events at migration time, so
+ *   no historical key re-hashing was required. Configure `SPONSOR_KEY_PEPPER`
+ *   in both Cloudflare Worker secrets and GitHub Actions repository secrets
+ *   with the same high-entropy value.
  */
 
 const REQUIRED_ENV_KEYS = [
   'KOFI_VERIFICATION_TOKEN',
+  'SPONSOR_KEY_PEPPER',
   'GITHUB_TOKEN',
   'GITHUB_OWNER',
   'GITHUB_REPO',
 ];
+
+const MAX_BODY_BYTES = 64 * 1024; // 64 KiB
 
 export default {
   async fetch(request, env) {
@@ -34,10 +47,16 @@ export default {
     const missing = REQUIRED_ENV_KEYS.filter((key) => !text(env?.[key]));
     if (missing.length > 0) {
       console.error('[kofi-relay] 500 missing env:', missing.join(', '));
-      return json({ error: `Relay misconfigured: missing ${missing.join(', ')}` }, 500);
+      return json({ error: 'Relay misconfigured' }, 500);
     }
 
-    const payload = parsePayload(await request.text());
+    const bodyResult = await readBodyWithLimit(request, MAX_BODY_BYTES);
+    if (bodyResult.tooLarge) {
+      console.warn('[kofi-relay] 413 payload exceeds limit:', MAX_BODY_BYTES);
+      return json({ error: 'Request body too large' }, 413);
+    }
+
+    const payload = parsePayload(bodyResult.text);
     if (!payload) {
       console.warn(
         '[kofi-relay] 400 invalid payload, content-type:',
@@ -63,7 +82,7 @@ export default {
       return json({ error: 'Invalid payload: missing message_id or timestamp' }, 400);
     }
 
-    const event = await toStoredEvent(payload);
+    const event = await toStoredEvent(payload, text(env.SPONSOR_KEY_PEPPER));
     const owner = text(env.GITHUB_OWNER);
     const repo = text(env.GITHUB_REPO);
 
@@ -86,13 +105,57 @@ export default {
         response.status,
         detail.slice(0, 300),
       );
-      return json({ error: `GitHub dispatch failed (${response.status})`, detail }, 502);
+      return json({ error: 'Upstream dispatch failed' }, 502);
     }
 
     console.log('[kofi-relay] 200 dispatched messageId:', event.messageId);
     return json({ ok: true, messageId: event.messageId });
   },
 };
+
+async function readBodyWithLimit(request, maxBytes) {
+  const contentLength = request.headers.get('content-length');
+  if (contentLength !== null) {
+    const declared = Number.parseInt(contentLength, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return { tooLarge: true, text: '' };
+    }
+  }
+
+  if (!request.body) {
+    const buffer = await request.arrayBuffer();
+    if (buffer.byteLength > maxBytes) {
+      return { tooLarge: true, text: '' };
+    }
+    return { tooLarge: false, text: new TextDecoder().decode(buffer) };
+  }
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return { tooLarge: true, text: '' };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { tooLarge: false, text: new TextDecoder().decode(combined) };
+}
 
 export function parsePayload(rawBody) {
   const data = new URLSearchParams(rawBody).get('data');
@@ -133,6 +196,19 @@ async function sha256(value) {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+async function hmacSha256Hex(pepper, value) {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(pepper),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(value));
+  return [...new Uint8Array(signature)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 async function tokensEqual(actual, expected) {
   const [a, b] = await Promise.all([sha256(actual), sha256(expected)]);
   if (a.length !== b.length) return false;
@@ -143,7 +219,11 @@ async function tokensEqual(actual, expected) {
   return diff === 0;
 }
 
-export async function toStoredEvent(payload) {
+export async function toStoredEvent(payload, sponsorKeyPepper) {
+  const pepper = text(sponsorKeyPepper);
+  if (!pepper) {
+    throw new Error('SPONSOR_KEY_PEPPER is required to hash sponsor keys');
+  }
   const isPublic = toBoolean(payload.is_public);
   const fromName = isPublic ? text(payload.from_name) || 'Anonymous' : 'Private Sponsor';
   const email = text(payload.email).toLowerCase();
@@ -152,7 +232,7 @@ export async function toStoredEvent(payload) {
   const type = text(payload.type) || 'Tip';
   return {
     messageId,
-    sponsorKey: await sha256(`${isPublic ? 'public' : 'private'}:${identity}`),
+    sponsorKey: await hmacSha256Hex(pepper, `${isPublic ? 'public' : 'private'}:${identity}`),
     timestamp: new Date(text(payload.timestamp)).toISOString(),
     type,
     isPublic,
@@ -169,6 +249,10 @@ export async function toStoredEvent(payload) {
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8' },
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store',
+    },
   });
 }

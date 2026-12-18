@@ -43,10 +43,9 @@ on:
         type: string
         default: 'review:'
       control_plane_ref:
-        description: Git ref or 40-char SHA of Qedium/.github to load upsert-pr-summary.ts from
-        required: false
+        description: Immutable 40-char commit SHA of Qedium/.github to load control-plane scripts from
+        required: true
         type: string
-        default: main
       node_version:
         description: Node.js version (>= 24) for running native TypeScript script
         required: false
@@ -70,6 +69,16 @@ jobs:
       pull-requests: write
       actions: read
     steps:
+      - name: Validate control_plane_ref is an immutable 40-char SHA
+        env:
+          CONTROL_PLANE_REF: ${{ inputs.control_plane_ref }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${CONTROL_PLANE_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=Invalid control_plane_ref::Expected an immutable 40-char lowercase hexadecimal commit SHA."
+            exit 1
+          fi
+
       - name: Checkout trusted control-plane scripts only (never PR code)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -77,6 +86,8 @@ jobs:
           ref: ${{ inputs.control_plane_ref }}
           path: .qedium-control-plane
           sparse-checkout: |
+            scripts/lib/org-label-catalog.ts
+            scripts/lib/agent-label-transitions.ts
             scripts/sync-agent-labels.ts
             scripts/upsert-pr-summary.ts
           persist-credentials: false

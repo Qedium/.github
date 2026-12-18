@@ -35,7 +35,10 @@ jobs:
         with:
           repository: Qedium/.github
           ref: ${{ inputs.control_plane_ref }}
-          sparse-checkout: scripts/sync-agent-labels.ts
+          sparse-checkout: |
+            scripts/lib/org-label-catalog.ts
+            scripts/lib/agent-label-transitions.ts
+            scripts/sync-agent-labels.ts
           persist-credentials: false
 
       - name: Setup Node.js
