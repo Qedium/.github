@@ -1,9 +1,14 @@
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import process from 'node:process';
 import { describe, expect, it } from 'vitest';
 import {
   BLOCKER_LABELS,
   classifyGateFiles,
   classifyPrForRefresh,
+  detectDependencyCycles,
   evaluatePrRefresh,
+  parseBlockedByRefs,
   parseLabelsArg,
   scopeForGateFile,
 } from './pr-refresh-policy.ts';
@@ -121,5 +126,139 @@ describe('classifyPrForRefresh & evaluatePrRefresh', () => {
   it('classifies empty PR file lists conservatively as all-scope', () => {
     expect(classifyPrForRefresh([])).toEqual({ category: 'empty', scopes: ['all'] });
     expect(classifyGateFiles(['README.md'])).toEqual({ scopes: [], gateFiles: [] });
+  });
+});
+
+describe('parseBlockedByRefs & detectDependencyCycles', () => {
+  it('parses multi-line Blocked by / Depends on refs case-insensitively and ignores fenced code blocks', () => {
+    const body = [
+      '## Summary',
+      'blocked by #12, #10',
+      'Depends on: #15 and #12',
+      '```markdown',
+      'Blocked by #99',
+      'Depends on #100',
+      '```',
+      '~~~text',
+      'Blocked by #101',
+      '~~~',
+      'More context: DEPENDS ON #20 & #11',
+    ].join('\n');
+
+    expect(parseBlockedByRefs(body)).toEqual([10, 11, 12, 15, 20]);
+  });
+
+  it('detects self-loops', () => {
+    const report = detectDependencyCycles([{ number: 10, body: 'Blocked by #10', isDraft: false }]);
+    expect(report.cycles).toEqual([{ nodes: [10], display: '#10 -> #10', key: '10' }]);
+    expect(report.affectedPrs).toEqual([
+      {
+        number: 10,
+        isDraft: false,
+        cycles: ['#10 -> #10'],
+        marker: '<!-- dep-cycle:10 -->',
+      },
+    ]);
+  });
+
+  it('detects 2-node cycles symmetrically', () => {
+    const report = detectDependencyCycles([
+      { number: 11, body: 'Depends on #10', isDraft: true },
+      { number: 10, body: 'Blocked by #11', isDraft: false },
+    ]);
+    expect(report.cycles).toEqual([
+      { nodes: [10, 11], display: '#10 -> #11 -> #10', key: '10-11' },
+    ]);
+    expect(report.affectedPrs).toEqual([
+      {
+        number: 10,
+        isDraft: false,
+        cycles: ['#10 -> #11 -> #10'],
+        marker: '<!-- dep-cycle:10-11 -->',
+      },
+      {
+        number: 11,
+        isDraft: true,
+        cycles: ['#10 -> #11 -> #10'],
+        marker: '<!-- dep-cycle:10-11 -->',
+      },
+    ]);
+  });
+
+  it('detects 3-node cycles rotated to minimum PR number', () => {
+    const report = detectDependencyCycles([
+      { number: 30, body: 'Blocked by #10', isDraft: false },
+      { number: 20, body: 'Depends on #30', isDraft: false },
+      { number: 10, body: 'Blocked by #20', isDraft: false },
+    ]);
+    expect(report.cycles).toEqual([
+      { nodes: [10, 20, 30], display: '#10 -> #20 -> #30 -> #10', key: '10-20-30' },
+    ]);
+    expect(report.affectedPrs.map((p) => p.number)).toEqual([10, 20, 30]);
+    for (const pr of report.affectedPrs) {
+      expect(pr.cycles).toEqual(['#10 -> #20 -> #30 -> #10']);
+      expect(pr.marker).toBe('<!-- dep-cycle:10-20-30 -->');
+    }
+  });
+
+  it('returns empty report for acyclic dependency chains and external refs', () => {
+    const report = detectDependencyCycles([
+      { number: 10, body: 'Blocked by #11', isDraft: false },
+      { number: 11, body: 'Depends on #12', isDraft: false },
+      { number: 12, body: 'Blocked by #999', isDraft: false },
+    ]);
+    expect(report).toEqual({ cycles: [], affectedPrs: [] });
+  });
+
+  it('isolates cycle PRs while leaving healthy PRs unaffected', () => {
+    const report = detectDependencyCycles([
+      { number: 1, body: 'No blockers', isDraft: false },
+      { number: 2, body: 'Depends on #1', isDraft: false },
+      { number: 5, body: 'Blocked by #6', isDraft: false },
+      { number: 6, body: 'Depends on #5', isDraft: true },
+      { number: 7, body: 'Blocked by #5', isDraft: false },
+    ]);
+    expect(report.cycles).toEqual([{ nodes: [5, 6], display: '#5 -> #6 -> #5', key: '5-6' }]);
+    expect(report.affectedPrs).toEqual([
+      {
+        number: 5,
+        isDraft: false,
+        cycles: ['#5 -> #6 -> #5'],
+        marker: '<!-- dep-cycle:5-6 -->',
+      },
+      {
+        number: 6,
+        isDraft: true,
+        cycles: ['#5 -> #6 -> #5'],
+        marker: '<!-- dep-cycle:5-6 -->',
+      },
+    ]);
+  });
+
+  it('supports CLI --detect-cycles via stdin and --prs-json', () => {
+    const scriptPath = join(process.cwd(), 'scripts', 'pr-refresh-policy.ts');
+    const payload = JSON.stringify([
+      { number: 40, body: 'Blocked by #41', isDraft: false },
+      { number: 41, body: 'Depends on #40', isDraft: false },
+      { number: 42, body: 'Healthy PR', isDraft: false },
+    ]);
+
+    const fromStdin = JSON.parse(
+      execFileSync(process.execPath, [scriptPath, '--detect-cycles'], {
+        input: payload,
+        encoding: 'utf8',
+      }),
+    ) as ReturnType<typeof detectDependencyCycles>;
+    expect(fromStdin.cycles).toEqual([
+      { nodes: [40, 41], display: '#40 -> #41 -> #40', key: '40-41' },
+    ]);
+    expect(fromStdin.affectedPrs.map((p) => p.number)).toEqual([40, 41]);
+
+    const fromFlag = JSON.parse(
+      execFileSync(process.execPath, [scriptPath, '--detect-cycles', '--prs-json', payload], {
+        encoding: 'utf8',
+      }),
+    ) as ReturnType<typeof detectDependencyCycles>;
+    expect(fromFlag).toEqual(fromStdin);
   });
 });
