@@ -117,6 +117,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -129,17 +130,54 @@ jobs:
           name: sponsor-wall-outputs
           path: sponsorkit
 
-      - name: Commit and push when the wall changed
+      - name: Open or update sponsor sync PR when the wall changed
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.QEDIUM_ORG_SYNC_TOKEN || github.token }}
+          GITHUB_TOKEN: ${{ secrets.QEDIUM_ORG_SYNC_TOKEN || github.token }}
         run: |
           if git diff --quiet -- sponsorkit/sponsors.svg sponsorkit/kofi-events.json; then
             echo "No sponsor changes; nothing to commit."
             exit 0
           fi
+
+          SYNC_BRANCH="chore/sponsors-sync"
+          PR_TITLE="chore(sponsors): refresh sponsor wall and Ko-fi events"
+          PR_BODY="$(cat <<'EOF'
+          <details>
+          <summary>简体中文</summary>
+
+          由 `sponsors.yml` 自动刷新 `sponsorkit/sponsors.svg` 与 `sponsorkit/kofi-events.json`，通过 PR 合入 `main` 以遵循分支保护并经过 CI 门禁。
+
+          </details>
+
+          ## Summary
+
+          Automated refresh of `sponsorkit/sponsors.svg` and `sponsorkit/kofi-events.json` via pull request (no direct push to `main`).
+
+          ## Verification
+
+          - [x] Generated via pinned `sponsorkit` in isolated read-only job before PR creation.
+          EOF
+          )"
+
+          git checkout -B "$SYNC_BRANCH"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add sponsorkit/sponsors.svg sponsorkit/kofi-events.json
-          git commit -m "chore: refresh sponsor wall [skip ci]"
+          git commit -m "$PR_TITLE"
+
           AUTH_HEADER="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" push
+          REMOTE_SHA="$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" ls-remote --heads origin "$SYNC_BRANCH" | awk '{print $1}')"
+          if [ -n "$REMOTE_SHA" ]; then
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" push --force-with-lease="refs/heads/${SYNC_BRANCH}:${REMOTE_SHA}" origin "HEAD:refs/heads/${SYNC_BRANCH}"
+          else
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" push origin "HEAD:refs/heads/${SYNC_BRANCH}"
+          fi
+
+          PR_URL="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$SYNC_BRANCH" --state open --json url --jq '.[0].url // empty')"
+          if [ -n "$PR_URL" ]; then
+            gh pr edit "$PR_URL" --title "$PR_TITLE" --body "$PR_BODY"
+          else
+            PR_URL="$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$SYNC_BRANCH" --title "$PR_TITLE" --body "$PR_BODY" --label "human:fast-track")"
+          fi
+          gh pr merge --auto --squash "$PR_URL" || echo "::notice::Auto-merge not enabled or requires maintainer approval for ${PR_URL}"
