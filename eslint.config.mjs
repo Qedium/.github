@@ -9,7 +9,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['scripts/**/*.ts', 'vitest.config.ts', 'eslint.config.mjs'],
+    files: ['scripts/**/*.ts', 'scripts/**/*.mjs', 'vitest.config.ts', 'eslint.config.mjs'],
     languageOptions: { globals: globals.node },
     rules: {
       '@typescript-eslint/no-unused-vars': [
