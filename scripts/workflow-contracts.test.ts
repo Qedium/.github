@@ -98,6 +98,21 @@ describe('control-plane workflow security & PR-only contracts', () => {
       expect(target).toMatch(/^[^@]+@[0-9a-f]{40}$/);
     }
   });
+
+  it('biweekly-arch-drift-audit.yml is read-only, scheduled biweekly, and SHA-pinned', () => {
+    const content = readWorkflow('biweekly-arch-drift-audit.yml');
+    expect(content).toContain("cron: '0 3 1,15 * *'");
+    expect(content).toContain('workflow_dispatch:');
+    expect(content).toMatch(/^permissions:\s*\n\s+contents:\s*read\b/m);
+    expect(content).toContain('scripts/arch-drift-audit.ts');
+    expect(content).toContain('$GITHUB_STEP_SUMMARY');
+    const usesLines = [...content.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map((m) => m[1] ?? '');
+    expect(usesLines.length).toBeGreaterThan(0);
+    for (const target of usesLines) {
+      if (target.startsWith('./')) continue;
+      expect(target).toMatch(/^[^@]+@[0-9a-f]{40}$/);
+    }
+  });
 });
 
 describe('pr-diff workflow_run trust-boundary hardening (pure API, zero checkout)', () => {

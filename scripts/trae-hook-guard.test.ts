@@ -6,11 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   classifyCiRollup,
+  DEFAULT_HUMAN_GATE_LABELS,
   DEFAULT_SESSION_START_CONTEXT,
+  evaluateHumanGateHandoff,
   evaluatePreToolUse,
   evaluateStopHook,
   extractPendingTrackerTasks,
   fetchGithubTrackerViaApi,
+  findHumanGateLabels,
   formatPreToolUseOutput,
   formatSessionStartOutput,
   formatStopOutput,
@@ -386,5 +389,109 @@ describe('Canonical config-driven trae-hook-guard.mjs', () => {
         gitState: { dirty: true, unpushed: true },
       }).decision,
     ).toBe('allow');
+  });
+
+  it('releases slots immediately via non-blocking handoff on human-gated PRs', async () => {
+    for (const cfgPath of [IDE_CONFIG_PATH, WASM_CONFIG_PATH, TECHCORE_CONFIG_PATH]) {
+      const cfg = loadGuardConfig(cfgPath);
+      expect(cfg.humanGateLabels).toEqual([...DEFAULT_HUMAN_GATE_LABELS]);
+    }
+
+    expect(
+      findHumanGateLabels(['review:fast', { name: 'Review:Deep' }, 'impact:tcb', 'review:deep']),
+    ).toEqual(['review:deep', 'impact:tcb']);
+    expect(findHumanGateLabels(['review:fast', 'enhancement'])).toEqual([]);
+
+    const noHandoff = evaluateHumanGateHandoff(['review:standard'], { source: 'PR #7' });
+    expect(noHandoff).toEqual({
+      handoff: false,
+      matchedLabels: [],
+      nextAction: 'continue_standard_flow',
+      message: '',
+    });
+
+    const handoff = evaluateHumanGateHandoff(['human:architecture', 'needs-human-review'], {
+      source: 'PR #51',
+    });
+    expect(handoff.handoff).toBe(true);
+    expect(handoff.matchedLabels).toEqual(['human:architecture', 'needs-human-review']);
+    expect(handoff.nextAction).toBe('release_slot_and_claim_next');
+    expect(handoff.message).toContain('agent:ready');
+    expect(handoff.message).toContain('PR #51');
+
+    const pr = await fetchGithubTrackerViaApi({
+      owner: 'Qedium',
+      repo: '.github',
+      branch: 'perf/issue-51-handoff',
+      fetchImpl: async () =>
+        ({
+          ok: true,
+          json: async () => [
+            {
+              number: 51,
+              state: 'open',
+              draft: false,
+              body: '## Progress\n- [ ] wait for human review\n',
+              labels: [{ name: 'review:deep' }, { name: 'impact:tcb' }],
+            },
+          ],
+        }) as unknown as Response,
+    });
+    expect(pr?.labels).toEqual(['review:deep', 'impact:tcb']);
+
+    const allowHandoff = evaluateStopHook('## Progress\n- [ ] wait for human merge\n', {
+      now: '2026-12-01T22:00:00+08:00',
+      source: 'PR #51',
+      trackerKind: 'pr',
+      prState: 'OPEN',
+      isDraft: false,
+      labels: ['review:deep'],
+      gitState: { dirty: false, unpushed: false },
+      gateResult: { ok: true },
+      ciState: { ok: true },
+    });
+    expect(allowHandoff.decision).toBe('allow');
+    expect(allowHandoff.handoff).toBe(true);
+    expect(allowHandoff.matchedLabels).toEqual(['review:deep']);
+    expect(formatStopOutput(allowHandoff)).toEqual({});
+
+    expect(
+      evaluateStopHook('## Progress\n- [ ] pending\n', {
+        now: '2026-12-01T22:00:00+08:00',
+        trackerKind: 'pr',
+        prState: 'OPEN',
+        isDraft: false,
+        labels: ['review:deep'],
+        gitState: { dirty: true, unpushed: false },
+        gateResult: { ok: true },
+        ciState: { ok: true },
+      }).decision,
+    ).toBe('block');
+
+    expect(
+      evaluateStopHook('## Progress\n- [ ] pending\n', {
+        now: '2026-12-01T22:00:00+08:00',
+        trackerKind: 'pr',
+        prState: 'OPEN',
+        isDraft: false,
+        labels: ['review:deep'],
+        gitState: { dirty: false, unpushed: false },
+        gateResult: { ok: true },
+        ciState: { ok: false, summary: 'CI fail' },
+      }).decision,
+    ).toBe('block');
+
+    expect(
+      evaluateStopHook('## Progress\n- [ ] pending\n', {
+        now: '2026-12-01T22:00:00+08:00',
+        trackerKind: 'pr',
+        prState: 'OPEN',
+        isDraft: true,
+        labels: ['impact:tcb'],
+        gitState: { dirty: false, unpushed: false },
+        gateResult: { ok: true },
+        ciState: { ok: true },
+      }).decision,
+    ).toBe('block');
   });
 });

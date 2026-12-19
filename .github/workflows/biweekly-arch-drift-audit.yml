@@ -1,0 +1,73 @@
+name: Biweekly Architecture Drift & Human-Review Rate Audit
+run-name: Biweekly Arch Drift Audit · ${{ github.event_name }}
+
+on:
+  schedule:
+    - cron: '0 3 1,15 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: biweekly-arch-drift-audit-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: 双周架构熵增与人工审比例巡检
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/node-pnpm
+        with:
+          node-version: '26'
+      - name: Collect PR and issue metrics
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          since_iso="$(node -e 'process.stdout.write(new Date(Date.now() - 14 * 86400_000).toISOString())')"
+          gh pr list \
+            --repo "$REPO" \
+            --state merged \
+            --limit 200 \
+            --search "merged:>=$since_iso" \
+            --json number,title,mergedAt,labels,files,additions,deletions,url \
+            > /tmp/arch-drift-prs.json
+          gh issue list \
+            --repo "$REPO" \
+            --state open \
+            --limit 200 \
+            --json number,title,labels,updatedAt,createdAt,url \
+            > /tmp/arch-drift-issues.json
+          node -e '
+            const fs = require("node:fs");
+            const prs = JSON.parse(fs.readFileSync("/tmp/arch-drift-prs.json", "utf8")).map((pr) => ({
+              number: pr.number,
+              title: pr.title,
+              mergedAt: pr.mergedAt,
+              labels: (pr.labels || []).map((l) => l.name),
+              filesChanged: (pr.files || []).map((f) => f.path),
+              additions: pr.additions || 0,
+              deletions: pr.deletions || 0,
+              url: pr.url,
+            }));
+            const issues = JSON.parse(fs.readFileSync("/tmp/arch-drift-issues.json", "utf8")).map((i) => ({
+              number: i.number,
+              title: i.title,
+              labels: (i.labels || []).map((l) => l.name),
+              updatedAt: i.updatedAt,
+              createdAt: i.createdAt,
+              url: i.url,
+            }));
+            fs.writeFileSync("/tmp/arch-drift-input.json", JSON.stringify({ pullRequests: prs, issues }));
+          '
+      - name: Run drift audit and publish step summary
+        run: |
+          set -euo pipefail
+          node scripts/arch-drift-audit.ts --input /tmp/arch-drift-input.json --format markdown >> "$GITHUB_STEP_SUMMARY"
