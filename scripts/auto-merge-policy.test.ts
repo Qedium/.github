@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   evaluateAutoMerge,
+  isControlPlaneSafeAutoMergeFile,
   parseBlockingRefNumbers,
   parseClosingIssueNumbers,
 } from './auto-merge-policy.ts';
@@ -319,6 +320,143 @@ describe('evaluateAutoMerge', () => {
       action: 'noop',
       enable: false,
       reason: 'missing-agent-ready-issue',
+    });
+  });
+
+  describe('controlPlaneSafeOnly layered self-auto-merge', () => {
+    const safeBase = {
+      headRefName: 'docs/update-guide',
+      baseRefName: 'main',
+      isCrossRepository: false,
+      isDraft: false,
+      autoMergeEnabled: false,
+      prLabels: ['review:fast'],
+      linkedIssues: [],
+      requireReadyIssue: false,
+      controlPlaneSafeOnly: true,
+    };
+
+    it('classifies safe allowlisted paths accurately and rejects protected or traversal paths', () => {
+      expect(isControlPlaneSafeAutoMergeFile('docs/guide.md')).toBe(true);
+      expect(isControlPlaneSafeAutoMergeFile('docs/sub/page.txt')).toBe(true);
+      expect(isControlPlaneSafeAutoMergeFile('README.md')).toBe(true);
+      expect(isControlPlaneSafeAutoMergeFile('profile/README.zh-CN.md')).toBe(true);
+      expect(isControlPlaneSafeAutoMergeFile('scripts/auto-merge-policy.test.ts')).toBe(true);
+      expect(isControlPlaneSafeAutoMergeFile('scripts/helper.test.mjs')).toBe(true);
+      expect(isControlPlaneSafeAutoMergeFile('scripts/helper.test.js')).toBe(true);
+
+      expect(isControlPlaneSafeAutoMergeFile('.github/workflows/self-auto-merge.yml')).toBe(false);
+      expect(isControlPlaneSafeAutoMergeFile('.github/README.md')).toBe(false);
+      expect(isControlPlaneSafeAutoMergeFile('config/trae-hook-guard/lean-init-ide.json')).toBe(
+        false,
+      );
+      expect(isControlPlaneSafeAutoMergeFile('config/sample.test.ts')).toBe(false);
+      expect(isControlPlaneSafeAutoMergeFile('package.json')).toBe(false);
+      expect(isControlPlaneSafeAutoMergeFile('pnpm-lock.yaml')).toBe(false);
+      expect(isControlPlaneSafeAutoMergeFile('scripts/auto-merge-policy.ts')).toBe(false);
+      expect(isControlPlaneSafeAutoMergeFile('docs/../package.json')).toBe(false);
+      expect(isControlPlaneSafeAutoMergeFile('/docs/guide.md')).toBe(false);
+      expect(isControlPlaneSafeAutoMergeFile('')).toBe(false);
+    });
+
+    it('enables auto-merge for pure docs PR and pure test PR', () => {
+      expect(
+        evaluateAutoMerge({
+          ...safeBase,
+          changedFiles: ['docs/architecture.md', 'README.md', 'profile/README.zh-CN.md'],
+        }),
+      ).toEqual({
+        action: 'enable',
+        enable: true,
+        reason: 'eligible',
+        blockers: [],
+      });
+
+      expect(
+        evaluateAutoMerge({
+          ...safeBase,
+          headRefName: 'test/add-unit-tests',
+          changedFiles: ['scripts/auto-merge-policy.test.ts', 'scripts/helper.test.mjs'],
+        }),
+      ).toEqual({
+        action: 'enable',
+        enable: true,
+        reason: 'eligible',
+        blockers: [],
+      });
+    });
+
+    it('blocks mixed docs + config PR', () => {
+      const res = evaluateAutoMerge({
+        ...safeBase,
+        changedFiles: ['docs/guide.md', 'config/trae-hook-guard/lean-init-ide.json'],
+      });
+      expect(res.action).toBe('noop');
+      expect(res.enable).toBe(false);
+      expect(res.blockers).toEqual([
+        'control-plane-protected-file:config/trae-hook-guard/lean-init-ide.json',
+      ]);
+    });
+
+    it('blocks mixed test + non-test script PR and revokes if already enabled', () => {
+      const res = evaluateAutoMerge({
+        ...safeBase,
+        autoMergeEnabled: true,
+        changedFiles: ['scripts/auto-merge-policy.test.ts', 'scripts/auto-merge-policy.ts'],
+      });
+      expect(res.action).toBe('disable');
+      expect(res.enable).toBe(false);
+      expect(res.blockers).toEqual(['control-plane-protected-file:scripts/auto-merge-policy.ts']);
+    });
+
+    it('blocks workflow PRs and empty/missing changedFiles', () => {
+      const wfRes = evaluateAutoMerge({
+        ...safeBase,
+        changedFiles: ['.github/workflows/ci.yml'],
+      });
+      expect(wfRes.action).toBe('noop');
+      expect(wfRes.enable).toBe(false);
+      expect(wfRes.blockers).toEqual(['control-plane-protected-file:.github/workflows/ci.yml']);
+
+      const emptyRes = evaluateAutoMerge({
+        ...safeBase,
+        changedFiles: [],
+      });
+      expect(emptyRes.action).toBe('noop');
+      expect(emptyRes.enable).toBe(false);
+      expect(emptyRes.blockers).toEqual(['control-plane-changed-files-missing']);
+
+      const missingRes = evaluateAutoMerge(safeBase);
+      expect(missingRes.action).toBe('noop');
+      expect(missingRes.enable).toBe(false);
+      expect(missingRes.blockers).toEqual(['control-plane-changed-files-missing']);
+    });
+
+    it('still exempts chore/sync-cross-repo-pins targeting main while enforcing blocker labels', () => {
+      expect(
+        evaluateAutoMerge({
+          ...safeBase,
+          headRefName: 'chore/sync-cross-repo-pins',
+          changedFiles: ['.github/workflows/sync-cross-repo-pins.yml'],
+        }),
+      ).toEqual({
+        action: 'enable',
+        enable: true,
+        reason: 'eligible',
+        blockers: [],
+      });
+
+      expect(
+        evaluateAutoMerge({
+          ...safeBase,
+          prLabels: ['review:deep'],
+          changedFiles: ['docs/guide.md'],
+        }),
+      ).toMatchObject({
+        action: 'noop',
+        enable: false,
+        blockers: ['pr-label:review:deep'],
+      });
     });
   });
 });

@@ -446,6 +446,114 @@ describe('trusted control-plane diff classification', () => {
     });
     expect(docs.labels.review).toBe('review:fast');
     expect(docs.labels.impact).toEqual([]);
+    expect(docs.review_reasons).toContain('docs/tests-only change');
+
+    const pureMove = classifyPrDiff({
+      repo: 'Qedium/lean-techcore',
+      headSha: HEAD_SHA,
+      files: [
+        {
+          filename: 'TechCore/Nonstandard.lean',
+          status: 'modified',
+          additions: 0,
+          deletions: 2,
+          patch: [
+            '-theorem foo (x : Nat) : x = x := by -- old comment',
+            '-def bar : Nat := 42',
+          ].join('\n'),
+        },
+        {
+          filename: 'TechCore/Nonstandard/Reals.lean',
+          status: 'added',
+          additions: 2,
+          deletions: 0,
+          patch: [
+            '+theorem foo   (x : Nat) : x = x := by -- moved comment',
+            '+def bar : Nat := 42',
+          ].join('\n'),
+        },
+      ],
+    });
+    expect(pureMove.labels.review).toBe('review:fast');
+    expect(pureMove.labels.impact).toEqual([]);
+    expect(pureMove.review_reasons).toContain(
+      'pure proof/module refactor with zero net L1/L2 change',
+    );
+
+    const modifiedSig = classifyPrDiff({
+      repo: 'Qedium/lean-techcore',
+      headSha: HEAD_SHA,
+      files: [
+        {
+          filename: 'TechCore/Nonstandard.lean',
+          status: 'modified',
+          additions: 1,
+          deletions: 1,
+          patch: [
+            '-theorem foo (x : Nat) : x = x := by',
+            '+theorem foo (x : Int) : x = x := by',
+          ].join('\n'),
+        },
+      ],
+    });
+    expect(modifiedSig.labels.review).toBe('review:deep');
+    expect(modifiedSig.labels.impact).toEqual(['impact:spec']);
+
+    const addedDecl = classifyPrDiff({
+      repo: 'Qedium/lean-techcore',
+      headSha: HEAD_SHA,
+      files: [
+        {
+          filename: 'TechCore/Nonstandard/Reals.lean',
+          status: 'modified',
+          additions: 1,
+          deletions: 0,
+          patch: '+theorem baz : True := by',
+        },
+      ],
+    });
+    expect(addedDecl.labels.review).toBe('review:deep');
+    expect(addedDecl.labels.impact).toEqual(['impact:spec']);
+
+    const auditTouch = classifyPrDiff({
+      repo: 'Qedium/lean-techcore',
+      headSha: HEAD_SHA,
+      files: [{ filename: 'TechCore/Audit.lean', status: 'modified', additions: 1, deletions: 1 }],
+    });
+    expect(auditTouch.labels.review).toBe('review:deep');
+    expect(auditTouch.labels.impact).toEqual(['impact:tcb']);
+
+    const sorryAdd = classifyPrDiff({
+      repo: 'Qedium/lean-techcore',
+      headSha: HEAD_SHA,
+      files: [
+        {
+          filename: 'TechCore/Proof.lean',
+          status: 'modified',
+          additions: 1,
+          deletions: 0,
+          patch: '+  sorry',
+        },
+      ],
+    });
+    expect(sorryAdd.labels.review).toBe('review:deep');
+    expect(sorryAdd.labels.impact).toEqual(['impact:tcb']);
+
+    const axiomAdd = classifyPrDiff({
+      repo: 'Qedium/lean-techcore',
+      headSha: HEAD_SHA,
+      files: [
+        {
+          filename: 'TechCore/Proof.lean',
+          status: 'modified',
+          additions: 1,
+          deletions: 0,
+          patch: '+axiom cheating : False',
+        },
+      ],
+    });
+    expect(axiomAdd.labels.review).toBe('review:deep');
+    expect(axiomAdd.labels.impact).toEqual(['impact:tcb']);
   });
 
   it('classifies control-plane workflow/script changes as TCB deep review', () => {

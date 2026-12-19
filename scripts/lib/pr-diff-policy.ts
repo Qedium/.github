@@ -237,6 +237,7 @@ function isTechcoreTestScript(path: string): boolean {
 
 function isTechcoreTcbFile(path: string): boolean {
   if (TECHCORE_TCB_EXACT_FILES.has(path)) return true;
+  if (path === 'Audit.lean' || path.endsWith('/Audit.lean')) return true;
   if (path.startsWith('.github/workflows/')) return true;
   if (path.startsWith('.github/actions/')) return true;
   if (path === '.github/ci-routes.json') return true;
@@ -256,6 +257,14 @@ function stripLeanLineComment(line: string): string {
     return withoutBlock.split('--', 1)[0] ?? '';
   }
   return withoutBlock;
+}
+
+function normalizeLeanDeclLine(cleanLine: string): string {
+  return cleanLine.trim().replace(/\s+/g, ' ');
+}
+
+function incMultiset(map: Map<string, number>, key: string): void {
+  map.set(key, (map.get(key) ?? 0) + 1);
 }
 
 function isControlPlaneTcbPath(path: string): boolean {
@@ -322,7 +331,8 @@ export function classifyPrDiff(options: {
   let assertionsRemoved = 0;
   let pyTestsAdded = 0;
   let pyTestsRemoved = 0;
-  let leanDeclarationChanges = 0;
+  const addedLeanDecls = new Map<string, number>();
+  const removedLeanDecls = new Map<string, number>();
   let unsafeLeanAdditions = 0;
 
   for (const file of normalizedFiles) {
@@ -387,7 +397,9 @@ export function classifyPrDiff(options: {
         for (const line of patchLines.added) {
           const clean = stripLeanLineComment(line);
           if (!clean.trim()) continue;
-          if (inTechcore && TECHCORE_DECL_RE.test(clean)) leanDeclarationChanges += 1;
+          if (inTechcore && TECHCORE_DECL_RE.test(clean)) {
+            incMultiset(addedLeanDecls, normalizeLeanDeclLine(clean));
+          }
           if (TECHCORE_UNSAFE_RE.test(clean) || TECHCORE_AXIOM_RE.test(clean)) {
             unsafeLeanAdditions += 1;
           }
@@ -395,7 +407,9 @@ export function classifyPrDiff(options: {
         for (const line of patchLines.removed) {
           const clean = stripLeanLineComment(line);
           if (!clean.trim()) continue;
-          if (inTechcore && TECHCORE_DECL_RE.test(clean)) leanDeclarationChanges += 1;
+          if (inTechcore && TECHCORE_DECL_RE.test(clean)) {
+            incMultiset(removedLeanDecls, normalizeLeanDeclLine(clean));
+          }
         }
       }
 
@@ -481,7 +495,15 @@ export function classifyPrDiff(options: {
       }
     }
   } else if (profile === 'lean-techcore') {
-    const specHit = spec.size > 0 || leanDeclarationChanges > 0;
+    let netDeclChanges = 0;
+    const allDeclKeys = new Set([...addedLeanDecls.keys(), ...removedLeanDecls.keys()]);
+    for (const key of allDeclKeys) {
+      const addedCount = addedLeanDecls.get(key) ?? 0;
+      const removedCount = removedLeanDecls.get(key) ?? 0;
+      netDeclChanges += Math.abs(addedCount - removedCount);
+    }
+
+    const specHit = spec.size > 0 || netDeclChanges > 0;
     const tcbHit = tcb.size > 0 || unsafeLeanAdditions > 0;
     if (specHit) impactSet.add('impact:spec');
     if (tcbHit) impactSet.add('impact:tcb');
@@ -491,14 +513,16 @@ export function classifyPrDiff(options: {
       if (specHit) reasons.push('touches L1 spec/declaration surface');
       if (tcbHit) reasons.push('touches L2 kernel/TCB boundary or adds unsafe Lean tokens');
       if (pyTestDrop) reasons.push(`net Python test drop (${pyTestNetDelta})`);
-    } else if (
-      normalizedFiles.length > 0 &&
-      normalizedFiles.every((file) => isTechcoreDocsOrTestFile(file.path))
-    ) {
-      review = 'review:fast';
-      reasons.push('docs/tests-only change');
     } else {
-      reasons.push('standard proof or internal code change');
+      review = 'review:fast';
+      const docsOrTestsOnly =
+        normalizedFiles.length > 0 &&
+        normalizedFiles.every((file) => isTechcoreDocsOrTestFile(file.path));
+      if (docsOrTestsOnly) {
+        reasons.push('docs/tests-only change');
+      } else {
+        reasons.push('pure proof/module refactor with zero net L1/L2 change');
+      }
     }
   } else {
     if (tcb.size > 0) impactSet.add('impact:tcb');
