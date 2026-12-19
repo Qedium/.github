@@ -34,12 +34,19 @@ import { pathToFileURL } from 'node:url';
 export const LARGE_WASM_THRESHOLD_BYTES = 16 * 1024 * 1024;
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
 
+export const DEFAULT_HUMAN_GATE_LABELS = Object.freeze([
+  'review:deep',
+  'impact:tcb',
+  'human:architecture',
+  'needs-human-review',
+]);
+
 export const DEFAULT_SESSION_START_CONTEXT = [
   '[Qedium Agent Rules / 协作铁律]',
   '1. Claim lock / 认领锁: Claim an issue with `lane:agent-1..4,status:in-progress` before coding; never push directly to `main`; 1 issue = 1 branch = 1 PR.',
   '2. Anti-tamper boundaries / 防篡改红线: Never modify `.github/workflows/**`, `.trae/hooks.json`, `AGENTS.md`, or protected gate scripts without maintainer approval; never write root `TODO.md`.',
   '3. Bilingual PR format / 双语 PR 门禁: Conventional Commits English title; `<details><summary>简体中文</summary>...</details>` BEFORE `## Summary`; `## Verification` with `- [x]` checkboxes.',
-  '4. Stop discipline / 释放槽位: Once PR is OPEN, CI is green, and working tree is clean & pushed, stop immediately to release the lane slot.',
+  '4. Stop discipline / 释放槽位: Once PR is OPEN, CI is green, and working tree is clean & pushed, stop immediately to release the lane slot. For human-gated PRs (`review:deep`, `impact:tcb`, `human:architecture`, `needs-human-review`), hand off immediately and claim the next `agent:ready` issue instead of waiting for human merge.',
 ].join('\n');
 
 export const DEFAULT_CONFIG = Object.freeze({
@@ -48,6 +55,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   protectedExact: Object.freeze(['.trae/hooks.json', 'AGENTS.md', 'scripts/trae-hook-guard.mjs']),
   protectedPrefixes: Object.freeze(['.github/workflows/', '.github/actions/']),
   protectedRegexes: Object.freeze([]),
+  humanGateLabels: DEFAULT_HUMAN_GATE_LABELS,
   allowTestFiles: false,
   heavySandboxGuard: false,
   largeWasmThresholdBytes: LARGE_WASM_THRESHOLD_BYTES,
@@ -188,6 +196,13 @@ export const normalizeGuardConfig = (rawConfig = {}) => {
       DEFAULT_CONFIG.protectedPrefixes,
     ).map(normalizeRepoPath),
     protectedRegexes: normalizeStringArray(input.protectedRegexes, DEFAULT_CONFIG.protectedRegexes),
+    humanGateLabels: [
+      ...new Set(
+        normalizeStringArray(input.humanGateLabels, DEFAULT_CONFIG.humanGateLabels).map((label) =>
+          label.trim().toLowerCase(),
+        ),
+      ),
+    ],
     allowTestFiles: Boolean(input.allowTestFiles),
     heavySandboxGuard: heavyEnabled,
     largeWasmThresholdBytes: threshold,
@@ -249,6 +264,52 @@ export const isProtectedGatePath = (rawPath, config = DEFAULT_CONFIG) => {
     }
   }
   return false;
+};
+
+const normalizeLabelNames = (labels) => {
+  if (!Array.isArray(labels)) return [];
+  const names = [];
+  for (const item of labels) {
+    if (typeof item === 'string' && item.trim()) {
+      names.push(item.trim().toLowerCase());
+    } else if (item && typeof item === 'object' && typeof item.name === 'string') {
+      const trimmed = item.name.trim().toLowerCase();
+      if (trimmed) names.push(trimmed);
+    }
+  }
+  return [...new Set(names)];
+};
+
+/** Return deduplicated human-review gate labels matching the active guard config. */
+export const findHumanGateLabels = (labels, config = DEFAULT_CONFIG) => {
+  const configured = new Set(
+    normalizeStringArray(config?.humanGateLabels, DEFAULT_HUMAN_GATE_LABELS).map((label) =>
+      label.trim().toLowerCase(),
+    ),
+  );
+  if (configured.size === 0) return [];
+  return normalizeLabelNames(labels).filter((label) => configured.has(label));
+};
+
+/** Evaluate whether an agent slot should immediately release and hand off a human-gated PR. */
+export const evaluateHumanGateHandoff = (labels, options = {}) => {
+  const matchedLabels = findHumanGateLabels(labels, options.config ?? DEFAULT_CONFIG);
+  if (matchedLabels.length === 0) {
+    return {
+      handoff: false,
+      matchedLabels: [],
+      nextAction: 'continue_standard_flow',
+      message: '',
+    };
+  }
+  const prRef = options.source ? `${options.source}` : '当前 PR';
+  const labelList = matchedLabels.join(', ');
+  return {
+    handoff: true,
+    matchedLabels,
+    nextAction: 'release_slot_and_claim_next',
+    message: `[Trae Hook] ${prRef} 已标记人工审批门禁（${labelList}），已触发非阻塞交接：请立即释放当前槽位并认领下一个 \`agent:ready\` Issue，切勿空等人工合并。(Non-blocking handoff: release this lane slot now and claim the next \`agent:ready\` issue instead of waiting for human merge.)`,
+  };
 };
 
 const extractTargetPaths = (toolInput) => {
@@ -771,6 +832,9 @@ export const fetchGithubTrackerViaApi = async ({
           if (Object.hasOwn(pr, 'draft')) {
             result.isDraft = Boolean(pr.draft);
           }
+          if (Array.isArray(pr.labels)) {
+            result.labels = normalizeLabelNames(pr.labels);
+          }
           return result;
         }
       }
@@ -873,7 +937,7 @@ const resolveTrackingContext = (cwd) => {
 
 const fetchGithubTracker = async (cwd) => {
   try {
-    const prOut = execFileSync('gh', ['pr', 'view', '--json', 'number,body,state,isDraft'], {
+    const prOut = execFileSync('gh', ['pr', 'view', '--json', 'number,body,state,isDraft,labels'], {
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -888,6 +952,7 @@ const fetchGithubTracker = async (cwd) => {
       };
       if (pr.state) result.state = String(pr.state).toUpperCase();
       if (Object.hasOwn(pr, 'isDraft')) result.isDraft = Boolean(pr.isDraft);
+      if (Array.isArray(pr.labels)) result.labels = normalizeLabelNames(pr.labels);
       return result;
     }
   } catch {
@@ -1204,6 +1269,28 @@ export const evaluateStopHook = (trackerBody, options = {}) => {
     };
   }
 
+  const labels = options.labels ?? options.ciState?.labels ?? [];
+  const handoff = evaluateHumanGateHandoff(labels, {
+    config: options.config ?? DEFAULT_CONFIG,
+    source: options.source,
+  });
+  const prOpenReadyForHandoff =
+    resolvedPrState === 'OPEN' &&
+    !resolvedIsDraft &&
+    !gitState.dirty &&
+    !gitState.unpushed &&
+    (!options.gateResult || Boolean(options.gateResult.ok)) &&
+    (!options.ciState || Boolean(options.ciState.ok));
+
+  if (prOpenReadyForHandoff && handoff.handoff) {
+    return {
+      decision: 'allow',
+      handoff: true,
+      matchedLabels: handoff.matchedLabels,
+      reason: handoff.message,
+    };
+  }
+
   const prOpenAndGreen =
     resolvedPrState === 'OPEN' &&
     !resolvedIsDraft &&
@@ -1318,6 +1405,7 @@ const main = async () => {
       trackerKind: tracker?.trackerKind,
       prState,
       isDraft,
+      labels: tracker?.labels,
     };
 
     if (window.mode === 'wrap_up') {

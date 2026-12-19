@@ -9,6 +9,7 @@
     "5. Stop discipline / 释放槽位: Once PR is OPEN, CI is green, and working tree is clean & pushed, stop immediately to release the lane slot."
   ],
   "includeCheckHint": false,
+  "humanGateLabels": ["review:deep", "impact:tcb", "human:architecture", "needs-human-review"],
   "protectedExact": [
     ".trae/hooks.json",
     "scripts/trae_hook_guard.py",

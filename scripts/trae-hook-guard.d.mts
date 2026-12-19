@@ -11,6 +11,7 @@ export interface GuardConfig {
   protectedExact: string[];
   protectedPrefixes: string[];
   protectedRegexes: string[];
+  humanGateLabels: string[];
   allowTestFiles: boolean;
   heavySandboxGuard: boolean;
   largeWasmThresholdBytes: number;
@@ -23,6 +24,15 @@ export interface GuardConfig {
 export interface GuardVerdict {
   decision: 'allow' | 'block';
   reason?: string;
+  handoff?: boolean;
+  matchedLabels?: string[];
+}
+
+export interface HumanGateHandoffResult {
+  handoff: boolean;
+  matchedLabels: string[];
+  nextAction: 'release_slot_and_claim_next' | 'continue_standard_flow';
+  message: string;
 }
 
 export interface ScheduleWindow {
@@ -36,6 +46,7 @@ export interface CiState {
   summary?: string;
   prState?: string;
   isDraft?: boolean;
+  labels?: Array<string | { name: string }>;
 }
 
 export interface TrackerResult {
@@ -44,9 +55,11 @@ export interface TrackerResult {
   body: string;
   state?: string;
   isDraft?: boolean;
+  labels?: string[];
 }
 
 export const LARGE_WASM_THRESHOLD_BYTES: number;
+export const DEFAULT_HUMAN_GATE_LABELS: readonly string[];
 export const DEFAULT_SESSION_START_CONTEXT: string;
 export const DEFAULT_CONFIG: Readonly<GuardConfig>;
 
@@ -54,6 +67,14 @@ export function normalizeRepoPath(rawPath: unknown): string;
 export function normalizeGuardConfig(rawConfig?: Record<string, unknown>): GuardConfig;
 export function loadGuardConfig(configPath?: string): GuardConfig;
 export function isProtectedGatePath(rawPath: unknown, config?: Partial<GuardConfig>): boolean;
+export function findHumanGateLabels(
+  labels: ReadonlyArray<string | { name: string }> | undefined,
+  config?: Partial<GuardConfig>,
+): string[];
+export function evaluateHumanGateHandoff(
+  labels: ReadonlyArray<string | { name: string }> | undefined,
+  options?: { config?: Partial<GuardConfig>; source?: string },
+): HumanGateHandoffResult;
 export function resolveHookNow(nowOverride?: Date | number | string): Date;
 export function getTraeScheduleWindow(date?: Date): ScheduleWindow;
 export function findHeavySandboxViolation(
@@ -125,5 +146,6 @@ export function evaluateStopHook(
     ciState?: CiState;
     prState?: string;
     isDraft?: boolean;
+    labels?: ReadonlyArray<string | { name: string }>;
   },
 ): GuardVerdict;
