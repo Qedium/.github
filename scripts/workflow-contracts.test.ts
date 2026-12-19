@@ -56,9 +56,11 @@ describe('control-plane workflow security & PR-only contracts', () => {
     expect(content).toContain('--disable-auto');
   });
 
-  it('self-auto-merge.yml runs pull_request_target with sparse-checkout from main, paginated files, controlPlaneSafeOnly, and pinned SHAs', () => {
+  it('self-auto-merge.yml runs pull_request (same-repo only, never pull_request_target) with sparse-checkout from main, paginated files, controlPlaneSafeOnly, and pinned SHAs', () => {
     const content = readWorkflow('self-auto-merge.yml');
-    expect(content).toContain('pull_request_target');
+    expect(content).toContain('pull_request:');
+    expect(content).not.toContain('pull_request_target');
+    expect(content).toContain('github.event.pull_request.head.repo.full_name == github.repository');
     expect(content).toMatch(/^permissions:\s*\n\s+contents:\s*read\b/m);
     expect(content).toContain('sparse-checkout: scripts/auto-merge-policy.ts');
     expect(content).toContain('ref: main');

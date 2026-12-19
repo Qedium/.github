@@ -1,7 +1,7 @@
 name: Self Auto-Merge (Control Plane Safe Allowlist)
 
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - synchronize
@@ -21,6 +21,7 @@ concurrency:
 jobs:
   self-auto-merge:
     name: Evaluate & Sync Control-Plane Safe Auto-Merge
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

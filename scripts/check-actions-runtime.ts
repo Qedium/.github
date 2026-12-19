@@ -187,12 +187,7 @@ export function auditWorkflowHygiene(content: string, fileLabel: string): string
   if (RUNS_ON_RE.test(stripped) && !TIMEOUT_MINUTES_RE.test(stripped)) {
     errors.push(`${fileLabel}: 包含 runs-on: 的工作流必须显式声明 timeout-minutes:`);
   }
-  const isSafeSelfAutoMerge =
-    fileLabel === '.github/workflows/self-auto-merge.yml' &&
-    /sparse-checkout:\s*scripts\/auto-merge-policy\.ts\b/.test(stripped) &&
-    /ref:\s*main\b/.test(stripped) &&
-    /persist-credentials:\s*false\b/.test(stripped);
-  if (PULL_REQUEST_TARGET_RE.test(stripped) && !isSafeSelfAutoMerge) {
+  if (PULL_REQUEST_TARGET_RE.test(stripped)) {
     errors.push(`${fileLabel}: 禁止使用 pull_request_target（供应链高危入口）`);
   }
 
