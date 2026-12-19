@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildPushArgs, buildSyncPrBody, replaceControlPlanePins } from './sync-cross-repo-pins.ts';
+import {
+  buildPushArgs,
+  buildSyncPrBody,
+  replaceControlPlanePins,
+  TARGET_REPOS,
+} from './sync-cross-repo-pins.ts';
 
 const OLD_SHA = '12dbcbf78d38ddc2e5e484d612506fe633928190';
 const NEW_SHA = '3e3076109cf40caf3c05d146baeaf3ef38ede8f2';
@@ -69,5 +74,14 @@ describe('buildPushArgs', () => {
       'origin',
       'HEAD:refs/heads/chore/sync-cross-repo-pins',
     ]);
+  });
+});
+
+describe('TARGET_REPOS', () => {
+  it('covers all four Qedium repositories including lean-techcore', () => {
+    expect(TARGET_REPOS).toContain('lean-init-ide');
+    expect(TARGET_REPOS).toContain('lean4-wasm');
+    expect(TARGET_REPOS).toContain('lean-techcore');
+    expect(TARGET_REPOS).toContain('.github');
   });
 });
