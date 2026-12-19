@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_PROTECTED_TEST_PATTERNS,
   evaluateAutoMerge,
+  evaluateProtectedTestGuard,
   hasRemovedTestOrAssertion,
   isControlPlaneSafeAutoMergeFile,
   isControlPlaneTestFile,
+  matchesProtectedTestPattern,
   parseBlockingRefNumbers,
   parseClosingIssueNumbers,
+  parsePatternList,
 } from './auto-merge-policy.ts';
 
 describe('parseClosingIssueNumbers', () => {
@@ -567,6 +571,230 @@ describe('evaluateAutoMerge', () => {
         enable: false,
         blockers: ['pr-label:review:deep'],
       });
+    });
+  });
+
+  describe('protected safety/anti-tamper test assertion guard', () => {
+    it('matches real Qedium safety, anti-tamper, hook-guard, governance, and soundness test paths', () => {
+      for (const file of [
+        'scripts/check-anti-tamper.test.mjs',
+        'wasm-foundry/scripts/ci/check-anti-tamper.test.ts',
+        'scripts/check-agent-guard.test.mjs',
+        'scripts/trae-hook-guard.test.mjs',
+        'wasm-foundry/scripts/ci/trae-hook-guard.test.mjs',
+        'scripts/test_trae_hook_guard.py',
+        'scripts/test_verify_pr_governance.py',
+        'scripts/test_verify_ssot.py',
+        'wasm-foundry/scripts/ci/audit-upstream-diff.test.ts',
+        'wasm-foundry/scripts/ci/run-cpp-sanitizer-gate.test.ts',
+        'crates/kernel/tests/kernel_soundness_test.rs',
+      ]) {
+        expect(matchesProtectedTestPattern(file, DEFAULT_PROTECTED_TEST_PATTERNS)).toBe(true);
+      }
+
+      for (const regularFile of [
+        'src/ui/button.test.ts',
+        'scripts/helpers.test.mjs',
+        'tests/test_formatting.py',
+        'docs/guide.md',
+      ]) {
+        expect(matchesProtectedTestPattern(regularFile, DEFAULT_PROTECTED_TEST_PATTERNS)).toBe(
+          false,
+        );
+      }
+
+      expect(parsePatternList('  **/a.test.*,\n**/b.test.*\r\n  ')).toEqual([
+        '**/a.test.*',
+        '**/b.test.*',
+      ]);
+    });
+
+    it('leaves normal non-protected test files in product repos completely unaffected', () => {
+      const res = evaluateAutoMerge({
+        ...base,
+        changedFiles: ['src/components/Editor.test.ts', 'src/utils/format.test.ts'],
+      });
+      expect(res).toEqual({
+        action: 'enable',
+        enable: true,
+        reason: 'eligible',
+        blockers: [],
+      });
+    });
+
+    it('allows protected test refactors with net-zero assertion and test-definition delta', () => {
+      const refactorDiff = [
+        'diff --git a/scripts/check-anti-tamper.test.mjs b/scripts/check-anti-tamper.test.mjs',
+        '--- a/scripts/check-anti-tamper.test.mjs',
+        '+++ b/scripts/check-anti-tamper.test.mjs',
+        '@@ -10,4 +10,4 @@',
+        '-  expect(result.ok).toBe(false);',
+        '+  expect(result.blocked).toBe(true);',
+      ].join('\n');
+
+      const res = evaluateAutoMerge({
+        ...base,
+        changedFiles: ['scripts/check-anti-tamper.test.mjs'],
+        protectedTestDiff: refactorDiff,
+      });
+      expect(res).toEqual({
+        action: 'enable',
+        enable: true,
+        reason: 'eligible',
+        blockers: [],
+      });
+
+      const pyRefactorDiff = [
+        'diff --git a/scripts/test_trae_hook_guard.py b/scripts/test_trae_hook_guard.py',
+        '--- a/scripts/test_trae_hook_guard.py',
+        '+++ b/scripts/test_trae_hook_guard.py',
+        '@@ -1,3 +1,3 @@',
+        '-def test_old_name():',
+        '-    self.assertEqual(res, 1)',
+        '+def test_new_name():',
+        '+    self.assertEqual(res, 1)',
+      ].join('\n');
+
+      expect(
+        evaluateProtectedTestGuard({
+          changedFiles: ['scripts/test_trae_hook_guard.py'],
+          protectedTestDiff: pyRefactorDiff,
+        }),
+      ).toEqual([]);
+    });
+
+    it('blocks protected test files when assertions or test definitions net decrease', () => {
+      const droppedAssertion = evaluateAutoMerge({
+        ...base,
+        autoMergeEnabled: true,
+        changedFiles: ['wasm-foundry/scripts/ci/check-anti-tamper.test.ts'],
+        protectedTestDiff: [
+          'diff --git a/wasm-foundry/scripts/ci/check-anti-tamper.test.ts b/wasm-foundry/scripts/ci/check-anti-tamper.test.ts',
+          '--- a/wasm-foundry/scripts/ci/check-anti-tamper.test.ts',
+          '+++ b/wasm-foundry/scripts/ci/check-anti-tamper.test.ts',
+          '@@ -12,4 +12,2 @@',
+          '-  expect(a).toBe(true);',
+          '-  expect(b).toBe(true);',
+          '+  expect(a).toBe(true);',
+        ].join('\n'),
+      });
+      expect(droppedAssertion).toEqual({
+        action: 'disable',
+        enable: false,
+        reason: 'blocked:protected-test-weakened:wasm-foundry/scripts/ci/check-anti-tamper.test.ts',
+        blockers: ['protected-test-weakened:wasm-foundry/scripts/ci/check-anti-tamper.test.ts'],
+      });
+
+      const droppedTestDef = evaluateAutoMerge({
+        ...base,
+        changedFiles: ['scripts/test_verify_ssot.py'],
+        protectedTestDiff: [
+          'diff --git a/scripts/test_verify_ssot.py b/scripts/test_verify_ssot.py',
+          '--- a/scripts/test_verify_ssot.py',
+          '+++ b/scripts/test_verify_ssot.py',
+          '-def test_ssot_invariant():',
+          '-    assert check_ssot()',
+        ].join('\n'),
+      });
+      expect(droppedTestDef.action).toBe('noop');
+      expect(droppedTestDef.enable).toBe(false);
+      expect(droppedTestDef.blockers).toEqual([
+        'protected-test-weakened:scripts/test_verify_ssot.py',
+      ]);
+    });
+
+    it('blocks protected test files when skip or xfail markers are added', () => {
+      const cases = [
+        { file: 'scripts/check-anti-tamper.test.mjs', line: '+it.skip("disabled", () => {});' },
+        { file: 'scripts/check-agent-guard.test.mjs', line: '+test.skip("disabled", () => {});' },
+        { file: 'scripts/trae-hook-guard.test.mjs', line: '+describe.skip("suite", () => {});' },
+        { file: 'scripts/trae-hook-guard.test.mjs', line: '+xit("old", () => {});' },
+        { file: 'scripts/test_trae_hook_guard.py', line: '+@pytest.mark.skip(reason="flaky")' },
+        { file: 'scripts/test_verify_pr_governance.py', line: '+@unittest.skip("temp")' },
+        { file: 'scripts/test_verify_ssot.py', line: '+@pytest.mark.xfail(strict=False)' },
+        { file: 'crates/kernel/soundness_test.rs', line: '+#[ignore]' },
+      ];
+
+      for (const tc of cases) {
+        const res = evaluateAutoMerge({
+          ...base,
+          changedFiles: [tc.file],
+          protectedTestDiff: [
+            `diff --git a/${tc.file} b/${tc.file}`,
+            `--- a/${tc.file}`,
+            `+++ b/${tc.file}`,
+            tc.line,
+          ].join('\n'),
+        });
+        expect(res.action).toBe('noop');
+        expect(res.enable).toBe(false);
+        expect(res.blockers).toContain(`protected-test-skipped:${tc.file}`);
+      }
+    });
+
+    it('blocks protected test file deletion via deletedFiles or diff header', () => {
+      const viaList = evaluateAutoMerge({
+        ...base,
+        changedFiles: ['scripts/check-anti-tamper.test.mjs'],
+        deletedFiles: ['scripts/check-anti-tamper.test.mjs'],
+      });
+      expect(viaList.action).toBe('noop');
+      expect(viaList.enable).toBe(false);
+      expect(viaList.blockers).toEqual([
+        'protected-test-deleted:scripts/check-anti-tamper.test.mjs',
+      ]);
+
+      const viaDiff = evaluateAutoMerge({
+        ...base,
+        changedFiles: ['scripts/test_trae_hook_guard.py'],
+        protectedTestDiff: [
+          'diff --git a/scripts/test_trae_hook_guard.py b/scripts/test_trae_hook_guard.py',
+          'deleted file mode 100644',
+          '--- a/scripts/test_trae_hook_guard.py',
+          '+++ /dev/null',
+          '-def test_guard():',
+          '-    assert True',
+        ].join('\n'),
+      });
+      expect(viaDiff.action).toBe('noop');
+      expect(viaDiff.enable).toBe(false);
+      expect(viaDiff.blockers).toEqual(['protected-test-deleted:scripts/test_trae_hook_guard.py']);
+    });
+
+    it('fails closed when a protected test file is touched and diff is missing or empty', () => {
+      const missing = evaluateAutoMerge({
+        ...base,
+        changedFiles: ['scripts/check-anti-tamper.test.mjs'],
+      });
+      expect(missing.action).toBe('noop');
+      expect(missing.enable).toBe(false);
+      expect(missing.blockers).toEqual(['protected-test-diff-missing']);
+
+      const empty = evaluateAutoMerge({
+        ...base,
+        changedFiles: ['scripts/check-anti-tamper.test.mjs'],
+        protectedTestDiff: '   ',
+      });
+      expect(empty.action).toBe('noop');
+      expect(empty.enable).toBe(false);
+      expect(empty.blockers).toEqual(['protected-test-diff-missing']);
+    });
+
+    it('honors allow-gate-edit and human:fast-track overrides for protected test edits', () => {
+      const withAllowGate = evaluateAutoMerge({
+        ...base,
+        prLabels: ['allow-gate-edit'],
+        changedFiles: ['scripts/check-anti-tamper.test.mjs'],
+        deletedFiles: ['scripts/check-anti-tamper.test.mjs'],
+      });
+      expect(withAllowGate.enable).toBe(true);
+
+      const withFastTrack = evaluateAutoMerge({
+        ...base,
+        prLabels: ['human:fast-track'],
+        changedFiles: ['scripts/check-anti-tamper.test.mjs'],
+      });
+      expect(withFastTrack.enable).toBe(true);
     });
   });
 });
