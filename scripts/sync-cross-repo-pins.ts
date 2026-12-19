@@ -4,7 +4,7 @@
  *
  * Resolves the latest `main` commit SHA of `Qedium/.github` and scans
  * `.github/workflows/*.yml` across `lean-init-ide`, `lean4-wasm`, and
- * `lean-techcore` for:
+ * `lean-techcore`, plus `workflow-templates/*.yml` in `Qedium/.github`, for:
  *   - `uses: Qedium/.github/.github/(workflows|actions)/...@<40-char-SHA>`
  *   - `control_plane_ref: <40-char-SHA>`
  *
@@ -15,7 +15,7 @@
  * degrades to a read-only drift report so scheduled CI never fails spuriously.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -23,15 +23,22 @@ import { pathToFileURL } from 'node:url';
 
 export const ORG = 'Qedium';
 export const CONTROL_PLANE_REPO = `${ORG}/.github`;
-export const TARGET_REPOS: readonly string[] = Object.freeze([
-  'lean-init-ide',
-  'lean4-wasm',
-  'lean-techcore',
-]);
+export const WORKFLOW_TEMPLATES_DIR = 'workflow-templates';
+export const REPO_SCAN_DIRS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  'lean-init-ide': Object.freeze(['.github/workflows']),
+  'lean4-wasm': Object.freeze(['.github/workflows']),
+  'lean-techcore': Object.freeze(['.github/workflows']),
+  '.github': Object.freeze(['.github/workflows', WORKFLOW_TEMPLATES_DIR]),
+});
+export const TARGET_REPOS: readonly string[] = Object.freeze(Object.keys(REPO_SCAN_DIRS));
 export const REPOS_REQUIRING_GATE_LABEL: ReadonlySet<string> = new Set([
   'lean-init-ide',
   'lean4-wasm',
 ]);
+
+export function scanDirsForRepo(repo: string): readonly string[] {
+  return REPO_SCAN_DIRS[repo] ?? ['.github/workflows'];
+}
 export const SYNC_BRANCH = 'chore/sync-cross-repo-pins';
 export const PR_TITLE = 'chore(pins): sync Qedium/.github SHA pins to latest main';
 
@@ -95,7 +102,7 @@ export function buildSyncPrBody(repo: string, targetSha: string, files: readonly
     '',
     '## Verification',
     `- [x] Confirmed target SHA \`${targetSha}\` is the latest \`main\` HEAD of \`${CONTROL_PLANE_REPO}\`.`,
-    '- [x] Updated only control-plane SHA references under `.github/workflows/*.yml`.',
+    '- [x] Updated only control-plane SHA references under `.github/workflows/*.yml` and `workflow-templates/*.yml`.',
     '',
   ].join('\n');
 }
@@ -134,25 +141,27 @@ async function scanRemoteDrift(
   targetSha: string,
   token: string | undefined,
 ): Promise<readonly { path: string; replacements: number; previousShas: readonly string[] }[]> {
-  const entries = await fetchJson<{ name: string; path: string; type: string }[]>(
-    `https://api.github.com/repos/${ORG}/${repo}/contents/.github/workflows`,
-    token,
-  );
   const drifts: { path: string; replacements: number; previousShas: readonly string[] }[] = [];
-  for (const entry of entries) {
-    if (entry.type !== 'file' || !/\.ya?ml$/.test(entry.name)) continue;
-    const fileData = await fetchJson<{ content?: string }>(
-      `https://api.github.com/repos/${ORG}/${repo}/contents/${entry.path}`,
+  for (const dir of scanDirsForRepo(repo)) {
+    const entries = await fetchJson<{ name: string; path: string; type: string }[]>(
+      `https://api.github.com/repos/${ORG}/${repo}/contents/${dir}`,
       token,
     );
-    const decoded = Buffer.from(fileData.content ?? '', 'base64').toString('utf8');
-    const result = replaceControlPlanePins(decoded, targetSha);
-    if (result.changed) {
-      drifts.push({
-        path: entry.path,
-        replacements: result.replacements,
-        previousShas: result.previousShas,
-      });
+    for (const entry of entries) {
+      if (entry.type !== 'file' || !/\.ya?ml$/.test(entry.name)) continue;
+      const fileData = await fetchJson<{ content?: string }>(
+        `https://api.github.com/repos/${ORG}/${repo}/contents/${entry.path}`,
+        token,
+      );
+      const decoded = Buffer.from(fileData.content ?? '', 'base64').toString('utf8');
+      const result = replaceControlPlanePins(decoded, targetSha);
+      if (result.changed) {
+        drifts.push({
+          path: entry.path,
+          replacements: result.replacements,
+          previousShas: result.previousShas,
+        });
+      }
     }
   }
   return drifts;
@@ -198,16 +207,19 @@ function applyRepoSync(repo: string, targetSha: string, syncToken: string): void
     );
     runCmd('git', ['checkout', '-B', SYNC_BRANCH], repoDir, env);
 
-    const wfDir = join(repoDir, '.github', 'workflows');
     const updatedFiles: string[] = [];
-    for (const file of readdirSync(wfDir)) {
-      if (!/\.ya?ml$/.test(file)) continue;
-      const fullPath = join(wfDir, file);
-      const original = readFileSync(fullPath, 'utf8');
-      const result = replaceControlPlanePins(original, targetSha);
-      if (result.changed) {
-        writeFileSync(fullPath, result.content, 'utf8');
-        updatedFiles.push(`.github/workflows/${file}`);
+    for (const relDir of scanDirsForRepo(repo)) {
+      const scanDir = join(repoDir, relDir);
+      if (!existsSync(scanDir)) continue;
+      for (const file of readdirSync(scanDir)) {
+        if (!/\.ya?ml$/.test(file)) continue;
+        const fullPath = join(scanDir, file);
+        const original = readFileSync(fullPath, 'utf8');
+        const result = replaceControlPlanePins(original, targetSha);
+        if (result.changed) {
+          writeFileSync(fullPath, result.content, 'utf8');
+          updatedFiles.push(`${relDir}/${file}`);
+        }
       }
     }
 
