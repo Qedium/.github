@@ -5,11 +5,15 @@ import { describe, expect, it } from 'vitest';
 import {
   BLOCKER_LABELS,
   classifyGateFiles,
+  classifyPrDomino,
   classifyPrForRefresh,
   detectDependencyCycles,
   evaluatePrRefresh,
+  normalizeCiStatusRollup,
   parseBlockedByRefs,
+  parseCiRoutesManifest,
   parseLabelsArg,
+  scheduleDominoBatch,
   scopeForGateFile,
 } from './pr-refresh-policy.ts';
 
@@ -260,5 +264,325 @@ describe('parseBlockedByRefs & detectDependencyCycles', () => {
       }),
     ) as ReturnType<typeof detectDependencyCycles>;
     expect(fromFlag).toEqual(fromStdin);
+  });
+});
+
+describe('Domino v2 deterministic concurrent scheduler', () => {
+  const sampleRoutes = parseCiRoutesManifest({
+    schema: 'qedium-ci-routes-v1',
+    always_full_events: ['push'],
+    always_full_paths: ['package.json', 'pnpm-lock.yaml'],
+    known_top_level_paths: [
+      'docs',
+      'profile',
+      'packages',
+      'core',
+      'package.json',
+      'pnpm-lock.yaml',
+    ],
+    lanes: {
+      always_check: { paths: ['**'], tier: 'leaf', always: true },
+      ui: { paths: ['packages/ui/**'], tier: 'leaf' },
+      api: { paths: ['packages/api/**'], tier: 'leaf' },
+      cli: { paths: ['packages/cli/**'], tier: 'leaf' },
+      kernel: { paths: ['core/**'], tier: 'root' },
+      legacy_untyped: ['legacy/**'],
+    },
+  });
+
+  it('aligns BLOCKER_LABELS with auto-merge-policy and exempts chore/sync-cross-repo-pins only from review:deep and impact:tcb', () => {
+    for (const lbl of [
+      'review:deep',
+      'impact:tcb',
+      'human:architecture',
+      'status:blocked',
+      'do-not-merge',
+    ]) {
+      expect(BLOCKER_LABELS).toContain(lbl);
+    }
+
+    const pinSyncAllowed = evaluatePrRefresh({
+      gateFiles: ['.github/workflows/ci.yml'],
+      prFiles: ['README.md'],
+      labels: ['review:deep', 'impact:tcb'],
+      headRefName: 'chore/sync-cross-repo-pins',
+      baseRefName: 'main',
+    });
+    expect(pinSyncAllowed.shouldRefresh).toBe(true);
+
+    const pinSyncNonDefaultBase = evaluatePrRefresh({
+      gateFiles: ['.github/workflows/ci.yml'],
+      prFiles: ['README.md'],
+      labels: ['review:deep'],
+      headRefName: 'chore/sync-cross-repo-pins',
+      baseRefName: 'release/v1',
+    });
+    expect(pinSyncNonDefaultBase.shouldRefresh).toBe(false);
+    expect(pinSyncNonDefaultBase.reason).toBe('blocked-label');
+
+    for (const hardBlocker of ['do-not-merge', 'status:blocked', 'human:architecture']) {
+      const blocked = evaluatePrRefresh({
+        gateFiles: ['.github/workflows/ci.yml'],
+        prFiles: ['README.md'],
+        labels: [hardBlocker],
+        headRefName: 'chore/sync-cross-repo-pins',
+        baseRefName: 'main',
+      });
+      expect(blocked.shouldRefresh).toBe(false);
+      expect(blocked.reason).toBe('blocked-label');
+    }
+  });
+
+  it('fails closed to root on missing/invalid ci-routes, untyped lanes, .github/**, or ci-routes.json', () => {
+    expect(parseCiRoutesManifest(null).valid).toBe(false);
+    expect(parseCiRoutesManifest('{bad json').valid).toBe(false);
+    expect(classifyPrDomino(['packages/ui/button.ts'], null).tier).toBe('root');
+    expect(classifyPrDomino(['.github/workflows/ci.yml'], sampleRoutes).tier).toBe('root');
+    expect(classifyPrDomino(['.github/ci-routes.json'], sampleRoutes).tier).toBe('root');
+    expect(classifyPrDomino(['legacy/old.ts'], sampleRoutes).tier).toBe('root');
+    expect(classifyPrDomino(['package.json'], sampleRoutes).tier).toBe('root');
+    expect(classifyPrDomino([], sampleRoutes).tier).toBe('root');
+
+    expect(classifyPrDomino(['docs/guide.md'], sampleRoutes)).toMatchObject({
+      tier: 'docs_only',
+      isDocsOnly: true,
+      lanes: [],
+    });
+    expect(classifyPrDomino(['packages/ui/button.ts'], sampleRoutes)).toMatchObject({
+      tier: 'leaf',
+      isDocsOnly: false,
+      lanes: ['ui'],
+    });
+    expect(classifyPrDomino(['core/engine.ts'], sampleRoutes)).toMatchObject({
+      tier: 'root',
+      isDocsOnly: false,
+      lanes: ['kernel'],
+    });
+  });
+
+  it('orders eligible BEHIND PRs fast-first: docs_only < leaf < root, then by PR number', () => {
+    const result = scheduleDominoBatch({
+      ciRoutes: sampleRoutes,
+      prs: [
+        {
+          number: 10,
+          headRefName: 'feat/kernel',
+          changedFiles: ['core/engine.ts'],
+          isBehind: true,
+        },
+        {
+          number: 30,
+          headRefName: 'feat/ui',
+          changedFiles: ['packages/ui/a.ts'],
+          isBehind: true,
+        },
+        {
+          number: 25,
+          headRefName: 'docs/guide',
+          changedFiles: ['docs/guide.md'],
+          isBehind: true,
+        },
+      ],
+    });
+    expect(result.action).toBe('select');
+    expect(result.selected.map((p) => [p.number, p.tier])).toEqual([
+      [25, 'docs_only'],
+      [30, 'leaf'],
+    ]);
+    expect(result.skipped).toContainEqual({
+      number: 10,
+      reason: 'deferred-root-behind-leaf-batch',
+      tier: 'root',
+    });
+  });
+
+  it('pauses refreshes when a healthy root PR on latest base has active CI (root_in_flight_pause)', () => {
+    for (const ciState of ['IN_PROGRESS', 'QUEUED', 'PENDING'] as const) {
+      const result = scheduleDominoBatch({
+        ciRoutes: sampleRoutes,
+        prs: [
+          {
+            number: 5,
+            headRefName: 'feat/root-running',
+            changedFiles: ['core/engine.ts'],
+            isBehind: false,
+            ciState,
+          },
+          {
+            number: 6,
+            headRefName: 'docs/behind',
+            changedFiles: ['docs/readme.md'],
+            isBehind: true,
+          },
+        ],
+      });
+      expect(result.action).toBe('root_in_flight_pause');
+      expect(result.rootInFlightPrNumbers).toEqual([5]);
+      expect(result.selected).toEqual([]);
+    }
+  });
+
+  it('performs head failure failover when latest-base root PR is failed, conflicting, draft, or blocked', () => {
+    const result = scheduleDominoBatch({
+      ciRoutes: sampleRoutes,
+      prs: [
+        {
+          number: 1,
+          headRefName: 'feat/failed-root',
+          changedFiles: ['core/a.ts'],
+          isBehind: false,
+          ciState: 'FAILURE',
+        },
+        {
+          number: 2,
+          headRefName: 'feat/conflict-root',
+          changedFiles: ['core/b.ts'],
+          isBehind: false,
+          mergeable: 'CONFLICTING',
+          ciState: 'IN_PROGRESS',
+        },
+        {
+          number: 3,
+          headRefName: 'feat/draft-root',
+          changedFiles: ['core/c.ts'],
+          isBehind: false,
+          isDraft: true,
+          ciState: 'IN_PROGRESS',
+        },
+        {
+          number: 4,
+          headRefName: 'feat/blocked-root',
+          changedFiles: ['core/d.ts'],
+          isBehind: false,
+          labels: ['status:blocked'],
+          ciState: 'IN_PROGRESS',
+        },
+        {
+          number: 20,
+          headRefName: 'feat/ui-healthy',
+          changedFiles: ['packages/ui/card.ts'],
+          isBehind: true,
+        },
+      ],
+    });
+    expect(result.action).toBe('select');
+    expect(result.rootInFlightPrNumbers).toEqual([]);
+    expect(result.failoverIgnoredPrNumbers).toEqual([1, 2, 3, 4]);
+    expect(result.selected.map((p) => p.number)).toEqual([20]);
+  });
+
+  it('batches up to maxLeafBatch orthogonal leaf PRs and rejects overlapping files or lanes', () => {
+    const result = scheduleDominoBatch({
+      ciRoutes: sampleRoutes,
+      maxLeafBatch: 3,
+      prs: [
+        {
+          number: 11,
+          headRefName: 'feat/ui-1',
+          changedFiles: ['packages/ui/a.ts'],
+          isBehind: true,
+        },
+        {
+          number: 12,
+          headRefName: 'feat/ui-overlap-lane',
+          changedFiles: ['packages/ui/b.ts'],
+          isBehind: true,
+        },
+        {
+          number: 13,
+          headRefName: 'feat/api-1',
+          changedFiles: ['packages/api/x.ts'],
+          isBehind: true,
+        },
+        {
+          number: 14,
+          headRefName: 'feat/cli-1',
+          changedFiles: ['packages/cli/main.ts'],
+          isBehind: true,
+        },
+        {
+          number: 15,
+          headRefName: 'feat/docs-4th',
+          changedFiles: ['docs/extra.md'],
+          isBehind: true,
+        },
+      ],
+    });
+    // #15 is docs_only (rank 0) so selected first; then #11 (ui), #13 (api). #12 overlaps ui lane, #14 hits maxLeafBatch=3.
+    expect(result.selected.map((p) => p.number)).toEqual([15, 11, 13]);
+    expect(result.skipped).toContainEqual({
+      number: 12,
+      reason: 'overlapping-lanes',
+      tier: 'leaf',
+    });
+    expect(result.skipped).toContainEqual({
+      number: 14,
+      reason: 'max-leaf-batch-reached',
+      tier: 'leaf',
+    });
+  });
+
+  it('strictly enforces batchSize = 1 when the top candidate is a root PR', () => {
+    const result = scheduleDominoBatch({
+      ciRoutes: sampleRoutes,
+      prs: [
+        {
+          number: 100,
+          headRefName: 'feat/root-1',
+          changedFiles: ['core/a.ts'],
+          isBehind: true,
+        },
+        {
+          number: 101,
+          headRefName: 'feat/root-2',
+          changedFiles: ['core/b.ts'],
+          isBehind: true,
+        },
+      ],
+    });
+    expect(result.selected.map((p) => p.number)).toEqual([100]);
+    expect(result.skipped).toContainEqual({
+      number: 101,
+      reason: 'root-single-batch',
+      tier: 'root',
+    });
+  });
+
+  it('normalizes statusCheckRollup states deterministically', () => {
+    expect(normalizeCiStatusRollup([])).toBe('NONE');
+    expect(normalizeCiStatusRollup([{ status: 'COMPLETED', conclusion: 'SUCCESS' }])).toBe(
+      'SUCCESS',
+    );
+    expect(normalizeCiStatusRollup([{ status: 'IN_PROGRESS', conclusion: '' }])).toBe(
+      'IN_PROGRESS',
+    );
+    expect(normalizeCiStatusRollup([{ status: 'QUEUED', conclusion: '' }])).toBe('QUEUED');
+    expect(normalizeCiStatusRollup([{ status: 'COMPLETED', conclusion: 'TIMED_OUT' }])).toBe(
+      'FAILURE',
+    );
+    expect(normalizeCiStatusRollup([{ status: 'COMPLETED', conclusion: 'CANCELLED' }])).toBe(
+      'FAILURE',
+    );
+  });
+
+  it('supports CLI --schedule-domino via stdin', () => {
+    const scriptPath = join(process.cwd(), 'scripts', 'pr-refresh-policy.ts');
+    const payload = JSON.stringify([
+      {
+        number: 50,
+        headRefName: 'docs/hello',
+        changedFiles: ['docs/hello.md'],
+        isBehind: true,
+        statusCheckRollup: [],
+      },
+    ]);
+    const out = JSON.parse(
+      execFileSync(process.execPath, [scriptPath, '--schedule-domino'], {
+        input: payload,
+        encoding: 'utf8',
+      }),
+    ) as ReturnType<typeof scheduleDominoBatch>;
+    expect(out.action).toBe('select');
+    expect(out.selected.map((p) => [p.number, p.tier])).toEqual([[50, 'docs_only']]);
   });
 });

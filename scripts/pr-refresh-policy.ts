@@ -16,7 +16,22 @@ export type GateScope = 'all' | 'docs' | 'code';
 
 export const GATE_SCOPE_ORDER: readonly GateScope[] = ['all', 'docs', 'code'];
 
-export const BLOCKER_LABELS: readonly string[] = ['status:blocked', 'do-not-merge'];
+export const BLOCKER_LABELS: readonly string[] = [
+  'review:deep',
+  'impact:tcb',
+  'human:architecture',
+  'status:blocked',
+  'do-not-merge',
+];
+
+export const READY_ISSUE_EXEMPT_BRANCHES: ReadonlySet<string> = new Set([
+  'chore/sync-cross-repo-pins',
+]);
+
+export const PIN_SYNC_EXEMPT_PR_LABELS: ReadonlySet<string> = new Set([
+  'review:deep',
+  'impact:tcb',
+]);
 
 const BLOCKER_LABEL_SET = new Set(BLOCKER_LABELS.map((label) => label.toLowerCase()));
 
@@ -374,6 +389,32 @@ export interface EvaluatePrRefreshParams {
   readonly isCrossRepository?: boolean;
   readonly mergeable?: string;
   readonly labels?: readonly string[];
+  readonly headRefName?: string;
+  readonly baseRefName?: string;
+  readonly defaultBranch?: string;
+}
+
+export function findBlockingLabels(
+  labels: readonly string[],
+  headRefName?: string,
+  baseRefName?: string,
+  defaultBranch?: string,
+): string[] {
+  const head = (headRefName ?? '').trim();
+  const base = baseRefName?.trim();
+  const defBranch = (defaultBranch ?? '').trim() || 'main';
+  const targetsDefaultBranch = base === undefined || base === '' || base === defBranch;
+  const isPinSyncExempt = READY_ISSUE_EXEMPT_BRANCHES.has(head) && targetsDefaultBranch;
+
+  const matched: string[] = [];
+  for (const label of labels) {
+    const normalized = label.trim().toLowerCase();
+    if (!normalized) continue;
+    if (!BLOCKER_LABEL_SET.has(normalized)) continue;
+    if (isPinSyncExempt && PIN_SYNC_EXEMPT_PR_LABELS.has(normalized)) continue;
+    matched.push(normalized);
+  }
+  return matched;
 }
 
 /**
@@ -386,6 +427,9 @@ export function evaluatePrRefresh({
   isCrossRepository = false,
   mergeable = 'MERGEABLE',
   labels = [],
+  headRefName,
+  baseRefName,
+  defaultBranch,
 }: EvaluatePrRefreshParams): RefreshDecision {
   const pr = classifyPrForRefresh(prFiles);
   const gate = classifyGateFiles(gateFiles);
@@ -420,7 +464,7 @@ export function evaluatePrRefresh({
       matchedGateFiles: [],
     };
   }
-  if (labels.some((label) => BLOCKER_LABEL_SET.has(label.trim().toLowerCase()))) {
+  if (findBlockingLabels(labels, headRefName, baseRefName, defaultBranch).length > 0) {
     return {
       shouldRefresh: false,
       reason: 'blocked-label',
@@ -466,6 +510,610 @@ export function evaluatePrRefresh({
     matchedScopes,
     gateScopes: gate.scopes,
     matchedGateFiles,
+  };
+}
+
+// =============================================================================
+// Domino v2 Deterministic Concurrent Scheduler
+// =============================================================================
+
+export type DominoTier = 'docs_only' | 'leaf' | 'root';
+export type LaneTier = 'root' | 'leaf';
+export type CiRunState =
+  'IN_PROGRESS' | 'QUEUED' | 'PENDING' | 'SUCCESS' | 'FAILURE' | 'UNKNOWN' | 'NONE';
+
+const DOMINO_TIER_RANK: Readonly<Record<DominoTier, number>> = {
+  docs_only: 0,
+  leaf: 1,
+  root: 2,
+};
+
+export interface CiRoutesLaneDef {
+  readonly paths: readonly string[];
+  readonly tier: LaneTier;
+  readonly always: boolean;
+}
+
+export interface ParsedCiRoutes {
+  readonly alwaysFullPaths: readonly string[];
+  readonly knownTopLevelPaths: readonly string[];
+  readonly lanes: Readonly<Record<string, CiRoutesLaneDef>>;
+  readonly valid: boolean;
+}
+
+export interface DominoPrClassification {
+  readonly tier: DominoTier;
+  readonly lanes: readonly string[];
+  readonly isDocsOnly: boolean;
+  readonly reason: string;
+}
+
+export interface DominoPrCandidate {
+  readonly number: number;
+  readonly headRefName: string;
+  readonly headRefOid?: string;
+  readonly baseRefName?: string;
+  readonly defaultBranch?: string;
+  readonly isCrossRepository?: boolean;
+  readonly isDraft?: boolean;
+  readonly mergeable?: string;
+  readonly labels?: readonly string[];
+  readonly changedFiles: readonly string[];
+  readonly isBehind: boolean;
+  readonly ciState?: CiRunState;
+  readonly inDependencyCycle?: boolean;
+}
+
+export interface DominoSelectedPr {
+  readonly number: number;
+  readonly headRefName: string;
+  readonly headRefOid?: string;
+  readonly tier: DominoTier;
+  readonly lanes: readonly string[];
+}
+
+export interface DominoSkippedPr {
+  readonly number: number;
+  readonly reason: string;
+  readonly tier?: DominoTier;
+}
+
+export interface DominoScheduleResult {
+  readonly action: 'select' | 'root_in_flight_pause' | 'idle';
+  readonly reason: string;
+  readonly rootInFlightPrNumbers: readonly number[];
+  readonly failoverIgnoredPrNumbers: readonly number[];
+  readonly selected: readonly DominoSelectedPr[];
+  readonly skipped: readonly DominoSkippedPr[];
+}
+
+function normalizePath(rawPath: string): string {
+  return rawPath
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/^\/+/, '');
+}
+
+function globToRegExp(pattern: string): RegExp {
+  const normalized = normalizePath(pattern);
+  let regex = '^';
+  let i = 0;
+
+  while (i < normalized.length) {
+    const ch = normalized[i] ?? '';
+    if (ch === '*') {
+      if (normalized[i + 1] === '*') {
+        if (normalized[i + 2] === '/') {
+          regex += '(?:.+/)?';
+          i += 3;
+          continue;
+        }
+        regex += '.*';
+        i += 2;
+        continue;
+      }
+      regex += '[^/]*';
+      i += 1;
+      continue;
+    }
+    if (ch === '?') {
+      regex += '[^/]';
+      i += 1;
+      continue;
+    }
+    if (/[.+^${}()|[\]\\]/.test(ch)) {
+      regex += `\\${ch}`;
+    } else {
+      regex += ch;
+    }
+    i += 1;
+  }
+
+  regex += '$';
+  return new RegExp(regex);
+}
+
+function matchesAnyGlob(filePath: string, patterns: readonly string[]): boolean {
+  const normalized = normalizePath(filePath);
+  if (!normalized) return false;
+  return patterns.some((pattern) => globToRegExp(pattern).test(normalized));
+}
+
+function topLevelSegment(filePath: string): string {
+  const normalized = normalizePath(filePath);
+  const slashIndex = normalized.indexOf('/');
+  return slashIndex === -1 ? normalized : normalized.slice(0, slashIndex);
+}
+
+const INVALID_CI_ROUTES: ParsedCiRoutes = Object.freeze({
+  alwaysFullPaths: [],
+  knownTopLevelPaths: [],
+  lanes: {},
+  valid: false,
+});
+
+/**
+ * 解析 `.github/ci-routes.json` 并执行 lane 硬分层：缺失/非法/不可读一律 fail-closed 为 `root`。
+ */
+export function parseCiRoutesManifest(raw: string | unknown | null | undefined): ParsedCiRoutes {
+  if (raw === null || raw === undefined) return INVALID_CI_ROUTES;
+  let obj: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return INVALID_CI_ROUTES;
+    try {
+      obj = JSON.parse(trimmed);
+    } catch {
+      return INVALID_CI_ROUTES;
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return INVALID_CI_ROUTES;
+  const record = obj as Record<string, unknown>;
+  const rawLanes = record.lanes;
+  if (!rawLanes || typeof rawLanes !== 'object' || Array.isArray(rawLanes)) {
+    return INVALID_CI_ROUTES;
+  }
+
+  const readStringArray = (value: unknown): string[] => {
+    if (!Array.isArray(value)) return [];
+    return value
+      .filter((item): item is string => typeof item === 'string')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  };
+
+  const lanes: Record<string, CiRoutesLaneDef> = {};
+  for (const [laneName, config] of Object.entries(rawLanes as Record<string, unknown>)) {
+    if (Array.isArray(config) && config.every((item) => typeof item === 'string')) {
+      lanes[laneName] = {
+        paths: config.map((s) => s.trim()).filter(Boolean),
+        tier: 'root',
+        always: false,
+      };
+    } else if (
+      config &&
+      typeof config === 'object' &&
+      !Array.isArray(config) &&
+      'paths' in config &&
+      Array.isArray((config as { readonly paths?: unknown }).paths) &&
+      (config as { readonly paths: unknown[] }).paths.every((item) => typeof item === 'string')
+    ) {
+      const typed = config as {
+        readonly paths: string[];
+        readonly tier?: unknown;
+        readonly always?: unknown;
+      };
+      const tier: LaneTier = typed.tier === 'leaf' ? 'leaf' : 'root';
+      lanes[laneName] = {
+        paths: typed.paths.map((s) => s.trim()).filter(Boolean),
+        tier,
+        always: Boolean(typed.always),
+      };
+    } else {
+      return INVALID_CI_ROUTES;
+    }
+  }
+
+  return {
+    alwaysFullPaths: readStringArray(record.always_full_paths),
+    knownTopLevelPaths: readStringArray(record.known_top_level_paths),
+    lanes,
+    valid: true,
+  };
+}
+
+/**
+ * 将单个 PR 变更文件集分类为 Domino v2 层级（`docs_only | leaf | root`）及命中的非全局 lanes。
+ * `.github/**`、`ci-routes.json` 以及任何缺失/异常/未匹配情形一律 fail-closed 为 `root`。
+ */
+export function classifyPrDomino(
+  prFiles: readonly string[],
+  ciRoutes?: ParsedCiRoutes | null,
+): DominoPrClassification {
+  const cleanFiles = [...new Set(prFiles.map(normalizePath).filter(Boolean))].sort();
+  if (cleanFiles.length === 0) {
+    return { tier: 'root', lanes: [], isDocsOnly: false, reason: 'empty-files-fail-closed' };
+  }
+
+  const isRootControlPath = (file: string): boolean =>
+    file.startsWith('.github/') || file === 'ci-routes.json' || file.endsWith('/ci-routes.json');
+
+  const docsOnly = cleanFiles.every((file) => !isRootControlPath(file) && isDocFile(file));
+  if (docsOnly) {
+    return { tier: 'docs_only', lanes: [], isDocsOnly: true, reason: 'docs-only' };
+  }
+
+  if (cleanFiles.some(isRootControlPath)) {
+    return {
+      tier: 'root',
+      lanes: [],
+      isDocsOnly: false,
+      reason: 'control-plane-root-path',
+    };
+  }
+
+  if (!ciRoutes || !ciRoutes.valid) {
+    return {
+      tier: 'root',
+      lanes: [],
+      isDocsOnly: false,
+      reason: 'ci-routes-missing-or-invalid-fail-closed',
+    };
+  }
+
+  const matchedNonGlobalLanes: string[] = [];
+  let hasRootLane = false;
+
+  for (const [laneName, laneDef] of Object.entries(ciRoutes.lanes)) {
+    if (laneDef.always) continue;
+    const hit = cleanFiles.some((file) => matchesAnyGlob(file, laneDef.paths));
+    if (!hit) continue;
+    matchedNonGlobalLanes.push(laneName);
+    if (laneDef.tier !== 'leaf') {
+      hasRootLane = true;
+    }
+  }
+  matchedNonGlobalLanes.sort();
+
+  if (
+    ciRoutes.alwaysFullPaths.length > 0 &&
+    cleanFiles.some((file) => matchesAnyGlob(file, ciRoutes.alwaysFullPaths))
+  ) {
+    return {
+      tier: 'root',
+      lanes: matchedNonGlobalLanes,
+      isDocsOnly: false,
+      reason: 'always-full-path',
+    };
+  }
+
+  if (ciRoutes.knownTopLevelPaths.length > 0) {
+    const knownTop = new Set(
+      ciRoutes.knownTopLevelPaths.map((entry) => normalizePath(entry).replace(/\/+$/, '')),
+    );
+    const hasUnknownTop = cleanFiles.some((file) => !knownTop.has(topLevelSegment(file)));
+    if (hasUnknownTop) {
+      return {
+        tier: 'root',
+        lanes: matchedNonGlobalLanes,
+        isDocsOnly: false,
+        reason: 'unknown-top-level-path',
+      };
+    }
+  }
+
+  if (hasRootLane) {
+    return {
+      tier: 'root',
+      lanes: matchedNonGlobalLanes,
+      isDocsOnly: false,
+      reason: 'root-lane-matched',
+    };
+  }
+
+  if (matchedNonGlobalLanes.length === 0) {
+    return {
+      tier: 'root',
+      lanes: [],
+      isDocsOnly: false,
+      reason: 'no-lane-matched-fail-closed',
+    };
+  }
+
+  return {
+    tier: 'leaf',
+    lanes: matchedNonGlobalLanes,
+    isDocsOnly: false,
+    reason: 'leaf-lanes-matched',
+  };
+}
+
+/**
+ * 将 GitHub `statusCheckRollup` 归一化为 Domino v2 所需的单一 CI 状态。
+ */
+export function normalizeCiStatusRollup(rollup: unknown): CiRunState {
+  if (!Array.isArray(rollup) || rollup.length === 0) return 'NONE';
+
+  let hasInProgress = false;
+  let hasQueued = false;
+  let hasPending = false;
+  let allTerminalOk = true;
+
+  for (const item of rollup) {
+    if (!item || typeof item !== 'object') {
+      allTerminalOk = false;
+      continue;
+    }
+    const rec = item as Record<string, unknown>;
+    const status = String(rec.status ?? '')
+      .trim()
+      .toUpperCase();
+    const conclusion = String(rec.conclusion ?? rec.state ?? '')
+      .trim()
+      .toUpperCase();
+
+    if (
+      conclusion === 'FAILURE' ||
+      conclusion === 'ERROR' ||
+      conclusion === 'TIMED_OUT' ||
+      conclusion === 'CANCELLED' ||
+      conclusion === 'ACTION_REQUIRED' ||
+      conclusion === 'STARTUP_FAILURE'
+    ) {
+      return 'FAILURE';
+    }
+
+    if (status === 'IN_PROGRESS') {
+      hasInProgress = true;
+      allTerminalOk = false;
+    } else if (status === 'QUEUED') {
+      hasQueued = true;
+      allTerminalOk = false;
+    } else if (
+      status === 'PENDING' ||
+      status === 'WAITING' ||
+      status === 'REQUESTED' ||
+      conclusion === 'PENDING' ||
+      conclusion === 'EXPECTED'
+    ) {
+      hasPending = true;
+      allTerminalOk = false;
+    } else if (conclusion !== 'SUCCESS' && conclusion !== 'NEUTRAL' && conclusion !== 'SKIPPED') {
+      allTerminalOk = false;
+    }
+  }
+
+  if (hasInProgress) return 'IN_PROGRESS';
+  if (hasQueued) return 'QUEUED';
+  if (hasPending) return 'PENDING';
+  if (allTerminalOk) return 'SUCCESS';
+  return 'UNKNOWN';
+}
+
+function isActiveCiState(state: CiRunState | undefined): boolean {
+  return state === 'IN_PROGRESS' || state === 'QUEUED' || state === 'PENDING';
+}
+
+/**
+ * Hand-Built Domino v2 Deterministic Concurrent Scheduler:
+ * 1. Fast-first ordering: `(tierRank, prNumber)` with `docs_only=0 < leaf=1 < root=2`.
+ * 2. Root in-flight protection: healthy `root` PR on latest base with active CI pauses refreshes.
+ * 3. Head failure failover: failed/conflicting/draft/blocked/cycle PRs never stall the queue.
+ * 4. Orthogonal leaf deterministic batching: greedily batch up to `maxLeafBatch` (default 3)
+ *    `docs_only`/`leaf` PRs with pairwise disjoint files AND pairwise disjoint non-global lanes.
+ *    `root` PRs strictly run with `batchSize = 1`.
+ */
+export function scheduleDominoBatch(options: {
+  readonly prs: readonly DominoPrCandidate[];
+  readonly ciRoutes?: ParsedCiRoutes | null;
+  readonly maxLeafBatch?: number;
+  readonly defaultBranch?: string;
+}): DominoScheduleResult {
+  const { prs, ciRoutes, defaultBranch } = options;
+  const maxLeafBatch = Math.max(1, Math.floor(options.maxLeafBatch ?? 3));
+
+  const rootInFlightPrNumbers: number[] = [];
+  const failoverIgnoredPrNumbers: number[] = [];
+  const skipped: DominoSkippedPr[] = [];
+  const eligibleBehind: {
+    readonly pr: DominoPrCandidate;
+    readonly classification: DominoPrClassification;
+    readonly cleanFiles: readonly string[];
+  }[] = [];
+
+  for (const pr of prs) {
+    if (pr.isCrossRepository) {
+      if (pr.isBehind) skipped.push({ number: pr.number, reason: 'cross-repo' });
+      continue;
+    }
+
+    const blockedLabels = findBlockingLabels(
+      pr.labels ?? [],
+      pr.headRefName,
+      pr.baseRefName,
+      pr.defaultBranch ?? defaultBranch,
+    );
+    const isConflicting = (pr.mergeable ?? 'MERGEABLE').toUpperCase() === 'CONFLICTING';
+    const isUnhealthy =
+      Boolean(pr.isDraft) ||
+      isConflicting ||
+      Boolean(pr.inDependencyCycle) ||
+      blockedLabels.length > 0;
+
+    if (!pr.isBehind) {
+      const classification = classifyPrDomino(pr.changedFiles, ciRoutes);
+      if (isUnhealthy || pr.ciState === 'FAILURE') {
+        failoverIgnoredPrNumbers.push(pr.number);
+      } else if (classification.tier === 'root' && isActiveCiState(pr.ciState)) {
+        rootInFlightPrNumbers.push(pr.number);
+      }
+      continue;
+    }
+
+    if (pr.isDraft) {
+      skipped.push({ number: pr.number, reason: 'draft' });
+      continue;
+    }
+    if (isConflicting) {
+      skipped.push({ number: pr.number, reason: 'conflicting' });
+      continue;
+    }
+    if (pr.inDependencyCycle) {
+      skipped.push({ number: pr.number, reason: 'dependency-cycle' });
+      continue;
+    }
+    if (blockedLabels.length > 0) {
+      skipped.push({ number: pr.number, reason: 'blocked-label' });
+      continue;
+    }
+
+    const cleanFiles = [...new Set(pr.changedFiles.map(normalizePath).filter(Boolean))].sort();
+    const classification = classifyPrDomino(cleanFiles, ciRoutes);
+    eligibleBehind.push({ pr, classification, cleanFiles });
+  }
+
+  rootInFlightPrNumbers.sort((a, b) => a - b);
+  failoverIgnoredPrNumbers.sort((a, b) => a - b);
+
+  if (rootInFlightPrNumbers.length > 0) {
+    for (const item of eligibleBehind) {
+      skipped.push({
+        number: item.pr.number,
+        reason: 'root_in_flight_pause',
+        tier: item.classification.tier,
+      });
+    }
+    return {
+      action: 'root_in_flight_pause',
+      reason: 'root_in_flight_pause',
+      rootInFlightPrNumbers,
+      failoverIgnoredPrNumbers,
+      selected: [],
+      skipped,
+    };
+  }
+
+  if (eligibleBehind.length === 0) {
+    return {
+      action: 'idle',
+      reason: 'no-eligible-behind-prs',
+      rootInFlightPrNumbers,
+      failoverIgnoredPrNumbers,
+      selected: [],
+      skipped,
+    };
+  }
+
+  eligibleBehind.sort((a, b) => {
+    const rankDiff =
+      DOMINO_TIER_RANK[a.classification.tier] - DOMINO_TIER_RANK[b.classification.tier];
+    if (rankDiff !== 0) return rankDiff;
+    return a.pr.number - b.pr.number;
+  });
+
+  const first = eligibleBehind[0];
+  if (!first) {
+    return {
+      action: 'idle',
+      reason: 'no-eligible-behind-prs',
+      rootInFlightPrNumbers,
+      failoverIgnoredPrNumbers,
+      selected: [],
+      skipped,
+    };
+  }
+
+  if (first.classification.tier === 'root') {
+    for (const item of eligibleBehind.slice(1)) {
+      skipped.push({
+        number: item.pr.number,
+        reason: 'root-single-batch',
+        tier: item.classification.tier,
+      });
+    }
+    return {
+      action: 'select',
+      reason: 'root-single-selected',
+      rootInFlightPrNumbers,
+      failoverIgnoredPrNumbers,
+      selected: [
+        {
+          number: first.pr.number,
+          headRefName: first.pr.headRefName,
+          headRefOid: first.pr.headRefOid,
+          tier: first.classification.tier,
+          lanes: first.classification.lanes,
+        },
+      ],
+      skipped,
+    };
+  }
+
+  const selected: DominoSelectedPr[] = [];
+  const usedFiles = new Set<string>();
+  const usedLanes = new Set<string>();
+
+  for (const item of eligibleBehind) {
+    if (selected.length >= maxLeafBatch) {
+      skipped.push({
+        number: item.pr.number,
+        reason: 'max-leaf-batch-reached',
+        tier: item.classification.tier,
+      });
+      continue;
+    }
+    if (item.classification.tier === 'root') {
+      skipped.push({
+        number: item.pr.number,
+        reason: 'deferred-root-behind-leaf-batch',
+        tier: item.classification.tier,
+      });
+      continue;
+    }
+    if (item.cleanFiles.length === 0) {
+      skipped.push({
+        number: item.pr.number,
+        reason: 'empty-changed-files',
+        tier: item.classification.tier,
+      });
+      continue;
+    }
+    if (item.cleanFiles.some((f) => usedFiles.has(f))) {
+      skipped.push({
+        number: item.pr.number,
+        reason: 'overlapping-files',
+        tier: item.classification.tier,
+      });
+      continue;
+    }
+    if (item.classification.lanes.some((lane) => usedLanes.has(lane))) {
+      skipped.push({
+        number: item.pr.number,
+        reason: 'overlapping-lanes',
+        tier: item.classification.tier,
+      });
+      continue;
+    }
+
+    selected.push({
+      number: item.pr.number,
+      headRefName: item.pr.headRefName,
+      headRefOid: item.pr.headRefOid,
+      tier: item.classification.tier,
+      lanes: item.classification.lanes,
+    });
+    for (const f of item.cleanFiles) usedFiles.add(f);
+    for (const lane of item.classification.lanes) usedLanes.add(lane);
+  }
+
+  return {
+    action: selected.length > 0 ? 'select' : 'idle',
+    reason: selected.length > 0 ? 'orthogonal-leaf-batch-selected' : 'no-selectable-candidates',
+    rootInFlightPrNumbers,
+    failoverIgnoredPrNumbers,
+    selected,
+    skipped,
   };
 }
 
@@ -527,6 +1175,8 @@ function runShouldRefresh(flags: ReadonlyMap<string, string>, cwd: string): void
   const gateHead = flags.get('--gate-head') ?? 'HEAD';
   const prHead = flags.get('--pr-head') ?? 'HEAD';
   const baseRef = flags.get('--base-ref') ?? 'origin/main';
+  const headRefName = flags.get('--head-ref');
+  const defaultBranch = flags.get('--default-branch');
   const isDraft = flags.get('--draft') === 'true';
   const isCrossRepository = flags.get('--cross-repo') === 'true';
   const mergeable = flags.get('--mergeable') ?? 'MERGEABLE';
@@ -549,6 +1199,9 @@ function runShouldRefresh(flags: ReadonlyMap<string, string>, cwd: string): void
     isCrossRepository,
     mergeable,
     labels,
+    headRefName,
+    baseRefName: baseRef.replace(/^origin\//, ''),
+    defaultBranch,
   });
   console.log(JSON.stringify(verdict));
 }
@@ -578,6 +1231,86 @@ function runDetectCycles(flags: ReadonlyMap<string, string>): void {
   console.log(JSON.stringify(detectDependencyCycles(prs)));
 }
 
+function readCiRoutesFile(filePath: string | undefined): ParsedCiRoutes {
+  if (!filePath || !filePath.trim()) return INVALID_CI_ROUTES;
+  try {
+    return parseCiRoutesManifest(readFileSync(filePath.trim(), 'utf8'));
+  } catch {
+    return INVALID_CI_ROUTES;
+  }
+}
+
+function runScheduleDomino(flags: ReadonlyMap<string, string>): void {
+  const raw = flags.get('--prs-json') ?? readFileSync(0, 'utf8');
+  const trimmed = raw.trim();
+  const ciRoutes = readCiRoutesFile(flags.get('--ci-routes'));
+  const maxLeafBatchRaw = Number.parseInt(flags.get('--max-leaf-batch') ?? '3', 10);
+  const maxLeafBatch =
+    Number.isFinite(maxLeafBatchRaw) && maxLeafBatchRaw > 0 ? maxLeafBatchRaw : 3;
+  const defaultBranch = flags.get('--default-branch') ?? 'main';
+
+  if (!trimmed) {
+    console.log(
+      JSON.stringify(scheduleDominoBatch({ prs: [], ciRoutes, maxLeafBatch, defaultBranch })),
+    );
+    return;
+  }
+
+  const parsed: unknown = JSON.parse(trimmed);
+  if (!Array.isArray(parsed)) {
+    throw new Error('Expected JSON array of PR candidate objects for --schedule-domino');
+  }
+
+  const prs: DominoPrCandidate[] = [];
+  for (const item of parsed) {
+    if (item === null || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.number !== 'number' || typeof rec.headRefName !== 'string') continue;
+
+    const labels = Array.isArray(rec.labels)
+      ? rec.labels
+          .map((l) =>
+            typeof l === 'string'
+              ? l
+              : l &&
+                  typeof l === 'object' &&
+                  'name' in l &&
+                  typeof (l as { name?: unknown }).name === 'string'
+                ? (l as { name: string }).name
+                : '',
+          )
+          .filter(Boolean)
+      : [];
+
+    const changedFiles = Array.isArray(rec.changedFiles)
+      ? rec.changedFiles.filter((f): f is string => typeof f === 'string')
+      : [];
+
+    const ciState: CiRunState =
+      typeof rec.ciState === 'string'
+        ? (rec.ciState.toUpperCase() as CiRunState)
+        : normalizeCiStatusRollup(rec.statusCheckRollup);
+
+    prs.push({
+      number: rec.number,
+      headRefName: rec.headRefName,
+      headRefOid: typeof rec.headRefOid === 'string' ? rec.headRefOid : undefined,
+      baseRefName: typeof rec.baseRefName === 'string' ? rec.baseRefName : undefined,
+      defaultBranch: typeof rec.defaultBranch === 'string' ? rec.defaultBranch : defaultBranch,
+      isCrossRepository: Boolean(rec.isCrossRepository),
+      isDraft: Boolean(rec.isDraft),
+      mergeable: typeof rec.mergeable === 'string' ? rec.mergeable : 'MERGEABLE',
+      labels,
+      changedFiles,
+      isBehind: Boolean(rec.isBehind),
+      ciState,
+      inDependencyCycle: Boolean(rec.inDependencyCycle),
+    });
+  }
+
+  console.log(JSON.stringify(scheduleDominoBatch({ prs, ciRoutes, maxLeafBatch, defaultBranch })));
+}
+
 const isDirectRun =
   process.argv[1] !== undefined && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
 
@@ -590,9 +1323,11 @@ if (isDirectRun) {
     runShouldRefresh(flags, cwd);
   } else if (flags.has('--detect-cycles')) {
     runDetectCycles(flags);
+  } else if (flags.has('--schedule-domino')) {
+    runScheduleDomino(flags);
   } else {
     console.error(
-      'Usage: pr-refresh-policy.ts --check-freshness | --should-refresh | --detect-cycles',
+      'Usage: pr-refresh-policy.ts --check-freshness | --should-refresh | --detect-cycles | --schedule-domino',
     );
     process.exit(2);
   }
