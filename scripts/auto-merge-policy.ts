@@ -58,6 +58,18 @@ export const ISSUE_BLOCKER_LABELS: ReadonlySet<string> = new Set([
 
 export const READY_LABEL = 'agent:ready';
 export const FAST_TRACK_LABEL = 'human:fast-track';
+export const ALLOW_GATE_EDIT_LABEL = 'allow-gate-edit';
+
+export const DEFAULT_PROTECTED_TEST_PATTERNS: readonly string[] = Object.freeze([
+  '**/check-anti-tamper.test.*',
+  '**/check-agent-guard.test.*',
+  '**/trae-hook-guard.test.*',
+  '**/test_trae_hook_guard.py',
+  '**/test_verify_*.py',
+  '**/audit-upstream-diff.test.*',
+  '**/run-cpp-sanitizer-gate.test.*',
+  '**/*soundness*test*',
+]);
 
 export type AutoMergeAction = 'enable' | 'disable' | 'noop';
 
@@ -84,8 +96,11 @@ export interface AutoMergeInput {
   readonly allowedBranchPrefixes?: readonly string[];
   readonly requireReadyIssue?: boolean;
   readonly changedFiles?: readonly string[];
+  readonly deletedFiles?: readonly string[];
   readonly controlPlaneSafeOnly?: boolean;
   readonly testDiff?: string;
+  readonly protectedTestPatterns?: readonly string[];
+  readonly protectedTestDiff?: string;
 }
 
 export interface AutoMergeDecision {
@@ -200,6 +215,215 @@ export function isControlPlaneSafeAutoMergeFile(filePath: string): boolean {
   return CONTROL_PLANE_SAFE_PATTERNS.some((re) => re.test(normalized));
 }
 
+export function parsePatternList(raw: string): string[] {
+  return raw
+    .split(/[\r\n,]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+function normalizeRepoPath(filePath: string): string {
+  const raw = String(filePath ?? '').trim();
+  if (!raw) return '';
+  return raw.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+}
+
+function globToRegExp(pattern: string): RegExp {
+  const normalized = normalizeRepoPath(pattern);
+  let out = '^';
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i]!;
+    if (ch === '*') {
+      if (normalized[i + 1] === '*') {
+        if (normalized[i + 2] === '/') {
+          out += '(?:.*/)?';
+          i += 2;
+        } else {
+          out += '.*';
+          i += 1;
+        }
+      } else {
+        out += '[^/]*';
+      }
+    } else if (ch === '?') {
+      out += '[^/]';
+    } else if (/[.+^${}()|[\]\\]/.test(ch)) {
+      out += `\\${ch}`;
+    } else {
+      out += ch;
+    }
+  }
+  out += '$';
+  return new RegExp(out);
+}
+
+export function matchesProtectedTestPattern(
+  filePath: string,
+  patterns: readonly string[] = DEFAULT_PROTECTED_TEST_PATTERNS,
+): boolean {
+  const normalized = normalizeRepoPath(filePath);
+  if (!normalized) return false;
+  return patterns.some((pattern) => {
+    const trimmed = pattern.trim();
+    if (!trimmed) return false;
+    return globToRegExp(trimmed).test(normalized);
+  });
+}
+
+const TEST_DEFINITION_RE = /\b(?:it|test)\s*\(|\bdef\s+test_|#\[test\]/g;
+const ASSERTION_RE = /\bself\.assert\w*\s*\(|\bexpect\s*\(|\bassert(?:\.\w+)?\s*(?:\(|(?=\s+\S))/g;
+const SKIP_MARKER_RE =
+  /\b(?:it|test|describe)\.skip\b|\bx(?:it|test)\s*\(|@pytest\.mark\.skip\b|@unittest\.skip\b|\bpytest\.mark\.xfail\b|#\[ignore\]/;
+
+function countMatches(line: string, re: RegExp): number {
+  const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`;
+  const cloned = new RegExp(re.source, flags);
+  let count = 0;
+  while (cloned.exec(line) !== null) count++;
+  return count;
+}
+
+interface ProtectedFileDiffStats {
+  deleted: boolean;
+  addedTests: number;
+  removedTests: number;
+  addedAssertions: number;
+  removedAssertions: number;
+  addedSkipMarker: boolean;
+}
+
+function emptyDiffStats(): ProtectedFileDiffStats {
+  return {
+    deleted: false,
+    addedTests: 0,
+    removedTests: 0,
+    addedAssertions: 0,
+    removedAssertions: 0,
+    addedSkipMarker: false,
+  };
+}
+
+export function evaluateProtectedTestGuard(params: {
+  readonly changedFiles: readonly string[];
+  readonly deletedFiles?: readonly string[];
+  readonly protectedTestPatterns?: readonly string[];
+  readonly protectedTestDiff?: string;
+}): string[] {
+  const patterns = params.protectedTestPatterns ?? DEFAULT_PROTECTED_TEST_PATTERNS;
+  if (patterns.length === 0) return [];
+
+  const deletedSet = new Set((params.deletedFiles ?? []).map(normalizeRepoPath).filter(Boolean));
+  const protectedChanged = new Set<string>();
+  for (const file of params.changedFiles) {
+    const normalized = normalizeRepoPath(file);
+    if (normalized && matchesProtectedTestPattern(normalized, patterns)) {
+      protectedChanged.add(normalized);
+    }
+  }
+  for (const file of deletedSet) {
+    if (matchesProtectedTestPattern(file, patterns)) {
+      protectedChanged.add(file);
+    }
+  }
+  if (protectedChanged.size === 0) return [];
+
+  const blockers: string[] = [];
+  const remainingToInspect = new Set<string>();
+  for (const file of protectedChanged) {
+    if (deletedSet.has(file)) {
+      blockers.push(`protected-test-deleted:${file}`);
+    } else {
+      remainingToInspect.add(file);
+    }
+  }
+
+  if (remainingToInspect.size === 0) return blockers;
+
+  const diffText = params.protectedTestDiff ?? '';
+  if (!diffText.trim()) {
+    blockers.push('protected-test-diff-missing');
+    return blockers;
+  }
+
+  const lines = diffText.split(/\r?\n/);
+  const hasDiffHeaders = lines.some((line) => DIFF_GIT_HEADER_RE.test(line));
+  const statsByFile = new Map<string, ProtectedFileDiffStats>();
+  let currentFile: string | null = null;
+
+  if (!hasDiffHeaders && remainingToInspect.size === 1) {
+    currentFile = [...remainingToInspect][0]!;
+    statsByFile.set(currentFile, emptyDiffStats());
+  }
+
+  for (const line of lines) {
+    const headerMatch = DIFF_GIT_HEADER_RE.exec(line);
+    if (headerMatch) {
+      const aPath = normalizeRepoPath(headerMatch[1] ?? '');
+      const bPath = normalizeRepoPath(headerMatch[2] ?? '');
+      const candidate =
+        aPath && protectedChanged.has(aPath)
+          ? aPath
+          : bPath && protectedChanged.has(bPath)
+            ? bPath
+            : null;
+      currentFile = candidate;
+      if (currentFile && !statsByFile.has(currentFile)) {
+        statsByFile.set(currentFile, emptyDiffStats());
+      }
+      continue;
+    }
+
+    if (!currentFile) continue;
+    const stats = statsByFile.get(currentFile);
+    if (!stats) continue;
+
+    if (line === '+++ /dev/null' || line.startsWith('deleted file mode ')) {
+      stats.deleted = true;
+      continue;
+    }
+
+    if (line.startsWith('---') || line.startsWith('+++')) continue;
+
+    if (line.startsWith('-')) {
+      const content = line.slice(1);
+      stats.removedTests += countMatches(content, TEST_DEFINITION_RE);
+      stats.removedAssertions += countMatches(content, ASSERTION_RE);
+    } else if (line.startsWith('+')) {
+      const content = line.slice(1);
+      stats.addedTests += countMatches(content, TEST_DEFINITION_RE);
+      stats.addedAssertions += countMatches(content, ASSERTION_RE);
+      if (SKIP_MARKER_RE.test(content)) {
+        stats.addedSkipMarker = true;
+      }
+    }
+  }
+
+  let sawMissingDiff = false;
+  for (const file of remainingToInspect) {
+    const stats = statsByFile.get(file);
+    if (!stats) {
+      sawMissingDiff = true;
+      continue;
+    }
+    if (stats.deleted) {
+      blockers.push(`protected-test-deleted:${file}`);
+      continue;
+    }
+    if (stats.addedTests < stats.removedTests || stats.addedAssertions < stats.removedAssertions) {
+      blockers.push(`protected-test-weakened:${file}`);
+    }
+    if (stats.addedSkipMarker) {
+      blockers.push(`protected-test-skipped:${file}`);
+    }
+  }
+
+  if (sawMissingDiff) {
+    blockers.push('protected-test-diff-missing');
+  }
+
+  return blockers;
+}
+
 function checkEligibility(input: AutoMergeInput): {
   readonly eligible: boolean;
   readonly reason: string;
@@ -273,6 +497,20 @@ function checkEligibility(input: AutoMergeInput): {
     }
   }
 
+  const hasProtectedTestOverride =
+    isReadyIssueExemptBranch ||
+    prLabelSet.has(ALLOW_GATE_EDIT_LABEL) ||
+    prLabelSet.has(FAST_TRACK_LABEL);
+  if (!hasProtectedTestOverride && (input.changedFiles?.length || input.deletedFiles?.length)) {
+    const protectedBlockers = evaluateProtectedTestGuard({
+      changedFiles: input.changedFiles ?? [],
+      deletedFiles: input.deletedFiles,
+      protectedTestPatterns: input.protectedTestPatterns,
+      protectedTestDiff: input.protectedTestDiff,
+    });
+    blockers.push(...protectedBlockers);
+  }
+
   if (blockers.length > 0) {
     return {
       eligible: false,
@@ -321,7 +559,22 @@ function readStdinJson(): AutoMergeInput {
   if (!raw.trim()) {
     throw new Error('AUTO_MERGE_INPUT_JSON is required');
   }
-  return JSON.parse(raw) as AutoMergeInput;
+  const parsed = JSON.parse(raw) as AutoMergeInput;
+  const envPatterns = process.env.PROTECTED_TEST_PATTERNS;
+  const envDiff = process.env.PROTECTED_TEST_DIFF;
+  const envDeleted = process.env.DELETED_FILES;
+  return {
+    ...parsed,
+    ...(parsed.protectedTestPatterns === undefined && envPatterns !== undefined
+      ? { protectedTestPatterns: parsePatternList(envPatterns) }
+      : {}),
+    ...(parsed.protectedTestDiff === undefined && envDiff !== undefined
+      ? { protectedTestDiff: envDiff }
+      : {}),
+    ...(parsed.deletedFiles === undefined && envDeleted !== undefined
+      ? { deletedFiles: parsePatternList(envDeleted) }
+      : {}),
+  };
 }
 
 const isDirectRun =
@@ -336,6 +589,16 @@ if (isDirectRun) {
   if (process.argv.includes('--parse-blocking-refs')) {
     const body = process.env.PR_BODY ?? '';
     console.log(JSON.stringify(parseBlockingRefNumbers(body)));
+    process.exit(0);
+  }
+  if (process.argv.includes('--has-protected-test-files')) {
+    const files = JSON.parse(process.env.CHANGED_FILES_JSON ?? '[]') as string[];
+    const patterns =
+      process.env.PROTECTED_TEST_PATTERNS !== undefined
+        ? parsePatternList(process.env.PROTECTED_TEST_PATTERNS)
+        : DEFAULT_PROTECTED_TEST_PATTERNS;
+    const matched = files.some((file) => matchesProtectedTestPattern(file, patterns));
+    console.log(matched ? 'true' : 'false');
     process.exit(0);
   }
   const decision = evaluateAutoMerge(readStdinJson());

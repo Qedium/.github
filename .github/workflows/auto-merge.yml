@@ -22,6 +22,19 @@ on:
         required: false
         type: boolean
         default: true
+      protected_test_patterns:
+        description: Newline- or comma-separated globs of protected safety/anti-tamper/soundness test files guarded against net weakening or skips
+        required: false
+        type: string
+        default: |-
+          **/check-anti-tamper.test.*
+          **/check-agent-guard.test.*
+          **/trae-hook-guard.test.*
+          **/test_trae_hook_guard.py
+          **/test_verify_*.py
+          **/audit-upstream-diff.test.*
+          **/run-cpp-sanitizer-gate.test.*
+          **/*soundness*test*
     secrets:
       auto_merge_token:
         description: Optional fine-grained token if org policy blocks GITHUB_TOKEN from enabling auto-merge
@@ -59,6 +72,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ inputs.pr_number }}
           REQUIRE_READY: ${{ inputs.require_ready_issue }}
+          PROTECTED_TEST_PATTERNS: ${{ inputs.protected_test_patterns }}
         run: |
           set -euo pipefail
           if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
@@ -110,10 +124,30 @@ jobs:
             console.log(JSON.stringify(out));
           ')"
 
-          AUTO_MERGE_INPUT_JSON="$(PR_JSON="$pr_json" LINKED="$linked_json" BLOCKING="$blocking_json" REQUIRE_READY="$REQUIRE_READY" node -e '
+          files_raw="$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | {filename, status}')"
+          changed_files_json="$(printf '%s\n' "$files_raw" | node -e '
+            const fs = require("node:fs");
+            const lines = fs.readFileSync(0, "utf8").split(/\r?\n/).filter(Boolean);
+            console.log(JSON.stringify(lines.map((l) => JSON.parse(l).filename)));
+          ')"
+          deleted_files_json="$(printf '%s\n' "$files_raw" | node -e '
+            const fs = require("node:fs");
+            const lines = fs.readFileSync(0, "utf8").split(/\r?\n/).filter(Boolean);
+            console.log(JSON.stringify(lines.map((l) => JSON.parse(l)).filter((f) => f.status === "removed").map((f) => f.filename)));
+          ')"
+
+          has_protected="$(CHANGED_FILES_JSON="$changed_files_json" node scripts/auto-merge-policy.ts --has-protected-test-files)"
+          if [ "$has_protected" = "true" ]; then
+            PROTECTED_TEST_DIFF="$(gh pr diff "$PR_NUMBER" --repo "$REPO")"
+            export PROTECTED_TEST_DIFF
+          fi
+
+          AUTO_MERGE_INPUT_JSON="$(PR_JSON="$pr_json" LINKED="$linked_json" BLOCKING="$blocking_json" REQUIRE_READY="$REQUIRE_READY" CHANGED="$changed_files_json" DELETED="$deleted_files_json" node -e '
             const pr = JSON.parse(process.env.PR_JSON);
             const linkedIssues = JSON.parse(process.env.LINKED || "[]");
             const blockingRefs = JSON.parse(process.env.BLOCKING || "[]");
+            const changedFiles = JSON.parse(process.env.CHANGED || "[]");
+            const deletedFiles = JSON.parse(process.env.DELETED || "[]");
             console.log(JSON.stringify({
               headRefName: pr.headRefName || "",
               baseRefName: pr.baseRefName || "",
@@ -123,6 +157,8 @@ jobs:
               prLabels: (pr.labels || []).map((l) => l.name),
               linkedIssues,
               blockingRefs,
+              changedFiles,
+              deletedFiles,
               requireReadyIssue: process.env.REQUIRE_READY !== "false",
             }));
           ')"
