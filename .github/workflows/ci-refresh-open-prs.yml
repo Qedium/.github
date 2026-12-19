@@ -159,54 +159,125 @@ jobs:
             exit 0
           fi
 
-          short_sha="${TARGET_SHA:0:7}"
+          resolved_target_sha="$TARGET_SHA"
+          if [ -z "$BEFORE_SHA" ] || [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
+            base_tip="$(git rev-parse "origin/${BASE_BRANCH}" 2>/dev/null || true)"
+            if [ -n "$base_tip" ]; then
+              resolved_target_sha="$base_tip"
+            fi
+          fi
+          short_sha="${resolved_target_sha:0:7}"
           marker="<!-- gate-refresh:${short_sha} -->"
+
+          ci_routes_args=()
+          if [ -f ".github/ci-routes.json" ]; then
+            ci_routes_args=(--ci-routes ".github/ci-routes.json")
+          fi
+
+          candidates_file="$(mktemp)"
+          trap 'rm -f "$candidates_file"' EXIT
+          printf '[]' > "$candidates_file"
 
           for row in "${open_prs[@]}"; do
             IFS=$'\t' read -r pr_num head_ref head_oid is_draft mergeable labels_json <<< "$row"
-
-            if [ -n "${cycle_pr_set[$pr_num]:-}" ]; then
-              echo "PR #${pr_num} (${head_ref}) skipped (reason=dependency-cycle)."
-              continue
-            fi
-
             git fetch --no-tags origin "+refs/heads/${head_ref}:refs/remotes/origin/${head_ref}" >/dev/null 2>&1 || true
 
-            if git merge-base --is-ancestor "$TARGET_SHA" "$head_oid" 2>/dev/null; then
-              echo "PR #${pr_num} (${head_ref}) already includes ${short_sha}; skipping."
-              continue
+            is_behind="true"
+            if git merge-base --is-ancestor "$resolved_target_sha" "$head_oid" 2>/dev/null; then
+              is_behind="false"
             fi
 
-            decision_json=$(node .qedium-control-plane/scripts/pr-refresh-policy.ts \
-              --should-refresh \
-              --gate-base "$BEFORE_SHA" \
-              --gate-head "$TARGET_SHA" \
-              --base-ref "$TARGET_SHA" \
-              --pr-head "$head_oid" \
-              --draft "$is_draft" \
-              --mergeable "$mergeable" \
-              --labels-json "$labels_json")
-
-            IFS=$'\t' read -r should_refresh pr_category reason matched_scopes < <(
-              printf '%s' "$decision_json" | node -e "
-                const fs = require('node:fs');
-                const d = JSON.parse(fs.readFileSync(0, 'utf8'));
-                console.log([
-                  d.shouldRefresh ? 'true' : 'false',
-                  d.category,
-                  d.reason,
-                  (d.matchedScopes || []).join(','),
-                ].join('\t'));
-              "
-            )
-
-            if [ "$should_refresh" != "true" ]; then
-              echo "PR #${pr_num} (${head_ref}) skipped (category=${pr_category}, reason=${reason})."
-              continue
+            in_cycle="false"
+            if [ -n "${cycle_pr_set[$pr_num]:-}" ]; then
+              in_cycle="true"
             fi
+
+            pr_files_raw="$(gh api --paginate "repos/${REPO}/pulls/${pr_num}/files" --jq '.[].filename' 2>/dev/null || true)"
+            if [ -z "$pr_files_raw" ]; then
+              merge_base_sha="$(git merge-base "$resolved_target_sha" "$head_oid" 2>/dev/null || true)"
+              if [ -n "$merge_base_sha" ]; then
+                pr_files_raw="$(git diff --name-only "${merge_base_sha}..${head_oid}" 2>/dev/null || true)"
+              fi
+            fi
+
+            rollup_json="$(gh pr view "$pr_num" --repo "$REPO" --json statusCheckRollup --jq '.statusCheckRollup // []' 2>/dev/null || printf '[]')"
+
+            CAND_FILE="$candidates_file" \
+            PR_NUM="$pr_num" \
+            HEAD_REF="$head_ref" \
+            HEAD_OID="$head_oid" \
+            BASE_BRANCH="$BASE_BRANCH" \
+            IS_DRAFT="$is_draft" \
+            MERGEABLE="$mergeable" \
+            LABELS_JSON="$labels_json" \
+            IS_BEHIND="$is_behind" \
+            IN_CYCLE="$in_cycle" \
+            PR_FILES_RAW="$pr_files_raw" \
+            ROLLUP_JSON="$rollup_json" \
+            node -e '
+              const fs = require("node:fs");
+              const file = process.env.CAND_FILE;
+              const arr = JSON.parse(fs.readFileSync(file, "utf8"));
+              const changedFiles = (process.env.PR_FILES_RAW || "")
+                .split(/\r?\n/)
+                .map((s) => s.trim())
+                .filter(Boolean);
+              let labels = [];
+              let statusCheckRollup = [];
+              try { labels = JSON.parse(process.env.LABELS_JSON || "[]"); } catch {}
+              try { statusCheckRollup = JSON.parse(process.env.ROLLUP_JSON || "[]"); } catch {}
+              arr.push({
+                number: Number(process.env.PR_NUM),
+                headRefName: process.env.HEAD_REF || "",
+                headRefOid: process.env.HEAD_OID || "",
+                baseRefName: process.env.BASE_BRANCH || "main",
+                defaultBranch: process.env.BASE_BRANCH || "main",
+                isCrossRepository: false,
+                isDraft: process.env.IS_DRAFT === "true",
+                mergeable: process.env.MERGEABLE || "UNKNOWN",
+                labels,
+                changedFiles,
+                isBehind: process.env.IS_BEHIND === "true",
+                inDependencyCycle: process.env.IN_CYCLE === "true",
+                statusCheckRollup,
+              });
+              fs.writeFileSync(file, JSON.stringify(arr));
+            '
+          done
+
+          schedule_json="$(node .qedium-control-plane/scripts/pr-refresh-policy.ts \
+            --schedule-domino \
+            --default-branch "$BASE_BRANCH" \
+            --max-leaf-batch 3 \
+            "${ci_routes_args[@]}" < "$candidates_file")"
+          echo "Domino v2 schedule decision: ${schedule_json}"
+
+          mapfile -t selected_rows < <(printf '%s' "$schedule_json" | node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync(0, "utf8"));
+            if (report.action !== "select") process.exit(0);
+            for (const pr of report.selected || []) {
+              console.log([
+                pr.number,
+                pr.headRefName || "",
+                pr.headRefOid || "",
+                pr.tier || "root",
+                (pr.lanes || []).join(","),
+              ].join("\t"));
+            }
+          ')
+
+          if [ "${#selected_rows[@]}" -eq 0 ]; then
+            echo "No PRs selected for refresh by Domino v2 scheduler."
+            exit 0
+          fi
+
+          for sel_row in "${selected_rows[@]}"; do
+            IFS=$'\t' read -r pr_num head_ref head_oid pr_tier pr_lanes <<< "$sel_row"
+            scope_label="${pr_lanes:-$pr_tier}"
 
             if [ "$USING_BOT_TOKEN" = "true" ]; then
-              echo "Updating PR #${pr_num} (${head_ref}) branch with ${BASE_BRANCH} (scopes=${matched_scopes:-all})..."
+              echo "Updating PR #${pr_num} (${head_ref}) branch with ${BASE_BRANCH} (tier=${pr_tier}, lanes=${scope_label})..."
               if gh api -X PUT "repos/${REPO}/pulls/${pr_num}/update-branch" \
                 -f expected_head_sha="$head_oid" >/dev/null 2>&1; then
                 echo "PR #${pr_num} branch updated."
@@ -225,6 +296,6 @@ jobs:
             fi
 
             comment_body="${marker}
-          CI or governance gates on \`${BASE_BRANCH}\` (\`${matched_scopes:-all}\`) were updated in \`${short_sha}\`. Please merge or rebase \`${BASE_BRANCH}\` into \`${head_ref}\` so checks run against the latest gates."
+          CI or governance gates on \`${BASE_BRANCH}\` (\`${scope_label}\`) were updated in \`${short_sha}\`. Please merge or rebase \`${BASE_BRANCH}\` into \`${head_ref}\` so checks run against the latest gates."
             gh pr comment "$pr_num" --repo "$REPO" --body "$comment_body" >/dev/null 2>&1 || true
           done

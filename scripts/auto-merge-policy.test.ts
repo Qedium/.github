@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   evaluateAutoMerge,
+  hasRemovedTestOrAssertion,
   isControlPlaneSafeAutoMergeFile,
+  isControlPlaneTestFile,
   parseBlockingRefNumbers,
   parseClosingIssueNumbers,
 } from './auto-merge-policy.ts';
@@ -341,6 +343,7 @@ describe('evaluateAutoMerge', () => {
       expect(isControlPlaneSafeAutoMergeFile('docs/sub/page.txt')).toBe(true);
       expect(isControlPlaneSafeAutoMergeFile('README.md')).toBe(true);
       expect(isControlPlaneSafeAutoMergeFile('profile/README.zh-CN.md')).toBe(true);
+      expect(isControlPlaneSafeAutoMergeFile('profile/assets/banner.svg')).toBe(true);
       expect(isControlPlaneSafeAutoMergeFile('scripts/auto-merge-policy.test.ts')).toBe(true);
       expect(isControlPlaneSafeAutoMergeFile('scripts/helper.test.mjs')).toBe(true);
       expect(isControlPlaneSafeAutoMergeFile('scripts/helper.test.js')).toBe(true);
@@ -351,19 +354,82 @@ describe('evaluateAutoMerge', () => {
         false,
       );
       expect(isControlPlaneSafeAutoMergeFile('config/sample.test.ts')).toBe(false);
+      expect(isControlPlaneSafeAutoMergeFile('CODEOWNERS')).toBe(false);
       expect(isControlPlaneSafeAutoMergeFile('package.json')).toBe(false);
       expect(isControlPlaneSafeAutoMergeFile('pnpm-lock.yaml')).toBe(false);
+      expect(isControlPlaneSafeAutoMergeFile('pyproject.toml')).toBe(false);
+      expect(isControlPlaneSafeAutoMergeFile('uv.lock')).toBe(false);
       expect(isControlPlaneSafeAutoMergeFile('scripts/auto-merge-policy.ts')).toBe(false);
       expect(isControlPlaneSafeAutoMergeFile('docs/../package.json')).toBe(false);
       expect(isControlPlaneSafeAutoMergeFile('/docs/guide.md')).toBe(false);
       expect(isControlPlaneSafeAutoMergeFile('')).toBe(false);
     });
 
-    it('enables auto-merge for pure docs PR and pure test PR', () => {
+    it('detects test files and removed test definitions/assertions accurately', () => {
+      expect(isControlPlaneTestFile('scripts/foo.test.ts')).toBe(true);
+      expect(isControlPlaneTestFile('scripts/foo.test.mjs')).toBe(true);
+      expect(isControlPlaneTestFile('scripts/foo.test.js')).toBe(true);
+      expect(isControlPlaneTestFile('scripts/foo.ts')).toBe(false);
+
+      expect(
+        hasRemovedTestOrAssertion(
+          [
+            'diff --git a/scripts/foo.test.ts b/scripts/foo.test.ts',
+            '--- a/scripts/foo.test.ts',
+            '+++ b/scripts/foo.test.ts',
+            '@@ -1,3 +1,6 @@',
+            '+it("new test", () => {',
+            '+  expect(1).toBe(1);',
+            '+});',
+          ].join('\n'),
+        ),
+      ).toBe(false);
+
+      for (const removedLine of [
+        '-it("old", () => {});',
+        '-test("old", () => {});',
+        '-describe("suite", () => {});',
+        '-  expect(x).toBe(1);',
+        '-  assert.equal(a, b);',
+        '-  assert(cond);',
+        '-def test_old():',
+        '-  self.assertEqual(a, b)',
+      ]) {
+        expect(
+          hasRemovedTestOrAssertion(
+            [
+              'diff --git a/scripts/foo.test.ts b/scripts/foo.test.ts',
+              '--- a/scripts/foo.test.ts',
+              '+++ b/scripts/foo.test.ts',
+              removedLine,
+            ].join('\n'),
+          ),
+        ).toBe(true);
+      }
+
+      // Removed assertion in a non-test file hunk inside a combined diff is ignored by test guard
+      expect(
+        hasRemovedTestOrAssertion(
+          [
+            'diff --git a/docs/guide.md b/docs/guide.md',
+            '--- a/docs/guide.md',
+            '+++ b/docs/guide.md',
+            '-expect(example).toBe(true)',
+          ].join('\n'),
+        ),
+      ).toBe(false);
+    });
+
+    it('enables auto-merge for pure docs/profile PR and additive-only test PR', () => {
       expect(
         evaluateAutoMerge({
           ...safeBase,
-          changedFiles: ['docs/architecture.md', 'README.md', 'profile/README.zh-CN.md'],
+          changedFiles: [
+            'docs/architecture.md',
+            'README.md',
+            'profile/README.zh-CN.md',
+            'profile/assets/logo.svg',
+          ],
         }),
       ).toEqual({
         action: 'enable',
@@ -377,6 +443,12 @@ describe('evaluateAutoMerge', () => {
           ...safeBase,
           headRefName: 'test/add-unit-tests',
           changedFiles: ['scripts/auto-merge-policy.test.ts', 'scripts/helper.test.mjs'],
+          testDiff: [
+            'diff --git a/scripts/auto-merge-policy.test.ts b/scripts/auto-merge-policy.test.ts',
+            '--- a/scripts/auto-merge-policy.test.ts',
+            '+++ b/scripts/auto-merge-policy.test.ts',
+            '+it("adds coverage", () => { expect(true).toBe(true); });',
+          ].join('\n'),
         }),
       ).toEqual({
         action: 'enable',
@@ -384,6 +456,43 @@ describe('evaluateAutoMerge', () => {
         reason: 'eligible',
         blockers: [],
       });
+    });
+
+    it('fails closed when a test PR has missing/empty testDiff or removes test assertions', () => {
+      const missingDiff = evaluateAutoMerge({
+        ...safeBase,
+        headRefName: 'test/add-unit-tests',
+        changedFiles: ['scripts/auto-merge-policy.test.ts'],
+      });
+      expect(missingDiff.action).toBe('noop');
+      expect(missingDiff.enable).toBe(false);
+      expect(missingDiff.blockers).toEqual(['control-plane-test-diff-missing']);
+
+      const emptyDiff = evaluateAutoMerge({
+        ...safeBase,
+        headRefName: 'test/add-unit-tests',
+        changedFiles: ['scripts/auto-merge-policy.test.ts'],
+        testDiff: '   ',
+      });
+      expect(emptyDiff.action).toBe('noop');
+      expect(emptyDiff.enable).toBe(false);
+      expect(emptyDiff.blockers).toEqual(['control-plane-test-diff-missing']);
+
+      const removedAssertion = evaluateAutoMerge({
+        ...safeBase,
+        autoMergeEnabled: true,
+        headRefName: 'test/weaken-tests',
+        changedFiles: ['scripts/auto-merge-policy.test.ts'],
+        testDiff: [
+          'diff --git a/scripts/auto-merge-policy.test.ts b/scripts/auto-merge-policy.test.ts',
+          '--- a/scripts/auto-merge-policy.test.ts',
+          '+++ b/scripts/auto-merge-policy.test.ts',
+          '-  expect(res.enable).toBe(false);',
+        ].join('\n'),
+      });
+      expect(removedAssertion.action).toBe('disable');
+      expect(removedAssertion.enable).toBe(false);
+      expect(removedAssertion.blockers).toEqual(['control-plane-test-assertion-removed']);
     });
 
     it('blocks mixed docs + config PR', () => {
@@ -403,6 +512,7 @@ describe('evaluateAutoMerge', () => {
         ...safeBase,
         autoMergeEnabled: true,
         changedFiles: ['scripts/auto-merge-policy.test.ts', 'scripts/auto-merge-policy.ts'],
+        testDiff: '+it("adds", () => { expect(1).toBe(1); });',
       });
       expect(res.action).toBe('disable');
       expect(res.enable).toBe(false);

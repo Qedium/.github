@@ -105,11 +105,38 @@ jobs:
             console.log(JSON.stringify(out));
           ')"
 
-          AUTO_MERGE_INPUT_JSON="$(PR_JSON="$pr_json" LINKED="$linked_json" BLOCKING="$blocking_json" CHANGED="$changed_files_json" node -e '
+          test_diff_file="$(mktemp)"
+          trap 'rm -f "$test_diff_file"' EXIT
+          if CHANGED="$changed_files_json" node -e '
+            const files = JSON.parse(process.env.CHANGED || "[]");
+            process.exit(files.some((f) => /\.test\.(?:ts|mjs|js)$/.test(String(f).trim())) ? 0 : 1);
+          '; then
+            gh pr diff "$PR_NUMBER" --repo "$REPO" | node -e '
+              const fs = require("node:fs");
+              const diff = fs.readFileSync(0, "utf8");
+              const testRe = /\.test\.(?:ts|mjs|js)$/;
+              const headerRe = /^diff --git a\/(.+?) b\/(.+)$/;
+              const out = [];
+              let include = false;
+              for (const line of diff.split(/\r?\n/)) {
+                const m = headerRe.exec(line);
+                if (m) {
+                  include = testRe.test(m[1]) || testRe.test(m[2]);
+                }
+                if (include) out.push(line);
+              }
+              process.stdout.write(out.join("\n"));
+            ' > "$test_diff_file"
+          fi
+
+          AUTO_MERGE_INPUT_JSON="$(PR_JSON="$pr_json" LINKED="$linked_json" BLOCKING="$blocking_json" CHANGED="$changed_files_json" TEST_DIFF_FILE="$test_diff_file" node -e '
+            const fs = require("node:fs");
             const pr = JSON.parse(process.env.PR_JSON);
             const linkedIssues = JSON.parse(process.env.LINKED || "[]");
             const blockingRefs = JSON.parse(process.env.BLOCKING || "[]");
             const changedFiles = JSON.parse(process.env.CHANGED || "[]");
+            const diffPath = process.env.TEST_DIFF_FILE || "";
+            const testDiff = diffPath && fs.existsSync(diffPath) ? fs.readFileSync(diffPath, "utf8") : "";
             console.log(JSON.stringify({
               headRefName: pr.headRefName || "",
               baseRefName: pr.baseRefName || "",
@@ -120,6 +147,7 @@ jobs:
               linkedIssues,
               blockingRefs,
               changedFiles,
+              testDiff,
               controlPlaneSafeOnly: true,
               requireReadyIssue: false,
             }));

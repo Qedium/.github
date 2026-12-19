@@ -573,6 +573,105 @@ describe('trusted control-plane diff classification', () => {
     expect(report.labels.impact).toEqual(['impact:tcb']);
   });
 
+  it('records explicit L2 reason, impact:tcb, and review:deep on workflow privilege/trigger escalation tokens', () => {
+    const tokens = [
+      'permissions:',
+      'on: pull_request_target',
+      'on: workflow_run',
+      'token: ${{ secrets.ADMIN_TOKEN }}',
+      'contents: write',
+      'persist-credentials: true',
+    ];
+    for (const line of tokens) {
+      const report = classifyPrDiff({
+        repo: 'Qedium/.github',
+        headSha: HEAD_SHA,
+        files: [
+          {
+            filename: '.github/workflows/ci.yml',
+            status: 'modified',
+            additions: 1,
+            deletions: 0,
+            patch: `+  ${line}`,
+          },
+        ],
+      });
+      expect(report.labels.review).toBe('review:deep');
+      expect(report.labels.impact).toEqual(['impact:tcb']);
+      expect(report.review_reasons.join(' ')).toMatch(/L2 workflow privilege\/trigger escalation/);
+    }
+  });
+
+  it('ignores workflow privilege tokens that only appear in YAML comments', () => {
+    const report = classifyPrDiff({
+      repo: 'Qedium/.github',
+      headSha: HEAD_SHA,
+      files: [
+        {
+          filename: '.github/workflows/ci.yml',
+          status: 'modified',
+          additions: 1,
+          deletions: 0,
+          patch: '+  # never use pull_request_target or contents: write',
+        },
+      ],
+    });
+    expect(report.labels.review).toBe('review:deep');
+    expect(report.labels.impact).toEqual(['impact:tcb']);
+    expect(report.review_reasons.join(' ')).not.toMatch(
+      /L2 workflow privilege\/trigger escalation/,
+    );
+  });
+
+  it('triggers review:deep on net assertion/contract removals in both test and non-test source files', () => {
+    const controlPlaneTestDrop = classifyPrDiff({
+      repo: 'Qedium/.github',
+      headSha: HEAD_SHA,
+      files: [
+        {
+          filename: 'tests/sample.test.ts',
+          status: 'modified',
+          additions: 0,
+          deletions: 1,
+          patch: '-  expect(ok).toBe(true);',
+        },
+      ],
+    });
+    expect(controlPlaneTestDrop.labels.review).toBe('review:deep');
+    expect(controlPlaneTestDrop.review_reasons.join(' ')).toMatch(/assertion\/contract drop/);
+
+    const nonTestSourceDrop = classifyPrDiff({
+      repo: 'Qedium/.github',
+      headSha: HEAD_SHA,
+      files: [
+        {
+          filename: 'src/helper.ts',
+          status: 'modified',
+          additions: 0,
+          deletions: 1,
+          patch: '-  assert.ok(invariantHolds);',
+        },
+      ],
+    });
+    expect(nonTestSourceDrop.labels.review).toBe('review:deep');
+    expect(nonTestSourceDrop.review_reasons.join(' ')).toMatch(/assertion\/contract drop/);
+
+    const additiveTest = classifyPrDiff({
+      repo: 'Qedium/.github',
+      headSha: HEAD_SHA,
+      files: [
+        {
+          filename: 'tests/sample.test.ts',
+          status: 'modified',
+          additions: 2,
+          deletions: 0,
+          patch: '+it("adds coverage", () => {\n+  expect(1).toBe(1);\n+});',
+        },
+      ],
+    });
+    expect(additiveTest.labels.review).toBe('review:fast');
+  });
+
   it('renders deterministic sticky summary markdown containing marker, labels, and files', () => {
     const report = classifyPrDiff({
       repo: 'Qedium/lean-init-ide',

@@ -66,6 +66,8 @@ describe('control-plane workflow security & PR-only contracts', () => {
     expect(content).toContain('ref: main');
     expect(content).toContain('persist-credentials: false');
     expect(content).toContain('gh api --paginate');
+    expect(content).toContain('gh pr diff');
+    expect(content).toContain('testDiff');
     expect(content).toContain('controlPlaneSafeOnly: true');
     expect(content).toContain('requireReadyIssue: false');
     expect(content).toContain('--disable-auto');
@@ -76,7 +78,7 @@ describe('control-plane workflow security & PR-only contracts', () => {
     }
   });
 
-  it('ci-refresh-open-prs.yml configures concurrency queue lock, passes PR labels, and runs cycle detection converting cycle PRs to Draft', () => {
+  it('ci-refresh-open-prs.yml configures concurrency queue lock, runs cycle detection, and schedules Domino v2 batches', () => {
     const content = readWorkflow('ci-refresh-open-prs.yml');
     expect(content).toMatch(
       /concurrency:\s*\n\s+group:\s*ci-refresh-open-prs-\$\{\{\s*github\.repository\s*\}\}\s*\n\s+cancel-in-progress:\s*false\b/,
@@ -86,7 +88,15 @@ describe('control-plane workflow security & PR-only contracts', () => {
     );
     expect(content).toContain('--detect-cycles');
     expect(content).toContain('gh pr ready --undo');
-    expect(content).toContain('--labels-json "$labels_json"');
+    expect(content).toContain('--schedule-domino');
+    expect(content).toContain('.github/ci-routes.json');
+    expect(content).toContain('statusCheckRollup');
+    expect(content).not.toContain('pull_request_target');
+    const usesLines = [...content.matchAll(/^\s*uses:\s*([^\s#]+)/gm)].map((m) => m[1] ?? '');
+    expect(usesLines.length).toBeGreaterThan(0);
+    for (const target of usesLines) {
+      expect(target).toMatch(/^[^@]+@[0-9a-f]{40}$/);
+    }
   });
 });
 

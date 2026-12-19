@@ -140,6 +140,43 @@ const CONTROL_PLANE_TCB_EXACT = new Set([
   'pnpm-workspace.yaml',
 ]);
 
+const WORKFLOW_YAML_RE = /^\.github\/workflows\/[^/]+\.ya?ml$/i;
+
+const WORKFLOW_PRIVILEGE_TOKEN_PATTERNS: readonly {
+  readonly label: string;
+  readonly re: RegExp;
+}[] = [
+  { label: 'permissions:', re: /\bpermissions:/ },
+  { label: 'pull_request_target', re: /\bpull_request_target\b/ },
+  { label: 'workflow_run', re: /\bworkflow_run\b/ },
+  { label: 'secrets.', re: /\bsecrets\./ },
+  { label: ': write', re: /:\s*write\b/ },
+  { label: 'persist-credentials: true', re: /\bpersist-credentials:\s*true\b/ },
+];
+
+const GENERIC_ASSERTION_RE =
+  /\b(?:it|test|describe)\s*\(|\bexpect\s*\(|\bassert(?:\.\w+)?\s*\(|\bdef\s+test_|\bself\.assert/;
+
+const TECHCORE_ASSERTION_RE = /\bexpect\s*\(|\bassert(?:\.\w+)?\s*\(|\bself\.assert/;
+
+function isWorkflowYamlPath(path: string): boolean {
+  return WORKFLOW_YAML_RE.test(path);
+}
+
+function detectWorkflowPrivilegeTokens(addedLines: readonly string[]): string[] {
+  const found = new Set<string>();
+  for (const line of addedLines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    for (const pattern of WORKFLOW_PRIVILEGE_TOKEN_PATTERNS) {
+      if (pattern.re.test(trimmed)) {
+        found.add(pattern.label);
+      }
+    }
+  }
+  return [...found];
+}
+
 export function normalizeDiffPath(raw: string): string {
   let cleaned = String(raw ?? '')
     .trim()
@@ -334,6 +371,7 @@ export function classifyPrDiff(options: {
   const addedLeanDecls = new Map<string, number>();
   const removedLeanDecls = new Map<string, number>();
   let unsafeLeanAdditions = 0;
+  const workflowEscalations: string[] = [];
 
   for (const file of normalizedFiles) {
     if (file.status === 'added') filesAdded += 1;
@@ -346,6 +384,14 @@ export function classifyPrDiff(options: {
     const deletions = file.deletions ?? patchLines.removed.length;
     linesAdded += additions;
     linesRemoved += deletions;
+
+    if (isWorkflowYamlPath(file.path)) {
+      const tokens = detectWorkflowPrivilegeTokens(patchLines.added);
+      if (tokens.length > 0) {
+        tcb.add(file.path);
+        workflowEscalations.push(`${file.path} (${tokens.join(', ')})`);
+      }
+    }
 
     if (profile === 'lean-init-ide') {
       if (isInitIdeTestPath(file.path)) tests.add(file.path);
@@ -364,7 +410,7 @@ export function classifyPrDiff(options: {
           tcb.add(file.path);
         }
       }
-      if (isInitIdeTestPath(file.path)) {
+      if (!isInitIdeDocPath(file.path)) {
         for (const line of patchLines.added) {
           if (!isCommentOrBlankLine(line) && INIT_IDE_ASSERTION_RE.test(line)) assertionsAdded += 1;
         }
@@ -378,12 +424,12 @@ export function classifyPrDiff(options: {
       if (isWasmDocPath(file.path)) docs.add(file.path);
       if (isWasmRuntimePath(file.path)) runtime.add(file.path);
       if (isWasmTcbPath(file.path)) tcb.add(file.path);
-      if (isWasmTestPath(file.path)) {
+      if (!isWasmDocPath(file.path)) {
         for (const line of patchLines.added) {
-          if (WASM_ASSERTION_RE.test(line)) assertionsAdded += 1;
+          if (!isCommentOrBlankLine(line) && WASM_ASSERTION_RE.test(line)) assertionsAdded += 1;
         }
         for (const line of patchLines.removed) {
-          if (WASM_ASSERTION_RE.test(line)) assertionsRemoved += 1;
+          if (!isCommentOrBlankLine(line) && WASM_ASSERTION_RE.test(line)) assertionsRemoved += 1;
         }
       }
     } else if (profile === 'lean-techcore') {
@@ -421,10 +467,29 @@ export function classifyPrDiff(options: {
           if (TECHCORE_PY_TEST_RE.test(line)) pyTestsRemoved += 1;
         }
       }
+
+      if (!file.path.endsWith('.md') && !TECHCORE_DOCS_EXACT_FILES.has(file.path)) {
+        for (const line of patchLines.added) {
+          if (!isCommentOrBlankLine(line) && TECHCORE_ASSERTION_RE.test(line)) assertionsAdded += 1;
+        }
+        for (const line of patchLines.removed) {
+          if (!isCommentOrBlankLine(line) && TECHCORE_ASSERTION_RE.test(line))
+            assertionsRemoved += 1;
+        }
+      }
     } else {
       if (isGenericTestPath(file.path)) tests.add(file.path);
       if (isGenericDocPath(file.path)) docs.add(file.path);
       if (isControlPlaneTcbPath(file.path)) tcb.add(file.path);
+      if (!isGenericDocPath(file.path)) {
+        for (const line of patchLines.added) {
+          if (!isCommentOrBlankLine(line) && GENERIC_ASSERTION_RE.test(line)) assertionsAdded += 1;
+        }
+        for (const line of patchLines.removed) {
+          if (!isCommentOrBlankLine(line) && GENERIC_ASSERTION_RE.test(line))
+            assertionsRemoved += 1;
+        }
+      }
     }
   }
 
@@ -508,11 +573,12 @@ export function classifyPrDiff(options: {
     if (specHit) impactSet.add('impact:spec');
     if (tcbHit) impactSet.add('impact:tcb');
 
-    if (tcbHit || specHit || pyTestDrop) {
+    if (tcbHit || specHit || pyTestDrop || assertionDrop) {
       review = 'review:deep';
       if (specHit) reasons.push('touches L1 spec/declaration surface');
       if (tcbHit) reasons.push('touches L2 kernel/TCB boundary or adds unsafe Lean tokens');
       if (pyTestDrop) reasons.push(`net Python test drop (${pyTestNetDelta})`);
+      if (assertionDrop) reasons.push(`net assertion/contract drop (${assertionNetDelta})`);
     } else {
       review = 'review:fast';
       const docsOrTestsOnly =
@@ -526,9 +592,14 @@ export function classifyPrDiff(options: {
     }
   } else {
     if (tcb.size > 0) impactSet.add('impact:tcb');
-    if (tcb.size > 0) {
+    if (tcb.size > 0 || assertionDrop) {
       review = 'review:deep';
-      reasons.push('touches control-plane TCB paths');
+      if (tcb.size > 0) {
+        reasons.push('touches control-plane TCB paths');
+      }
+      if (assertionDrop) {
+        reasons.push(`net assertion/contract drop (${assertionNetDelta})`);
+      }
     } else if (
       normalizedFiles.length > 0 &&
       normalizedFiles.every((file) => isGenericDocPath(file.path) || isGenericTestPath(file.path))
@@ -538,6 +609,12 @@ export function classifyPrDiff(options: {
     } else {
       reasons.push('standard control-plane change');
     }
+  }
+
+  if (workflowEscalations.length > 0) {
+    impactSet.add('impact:tcb');
+    review = 'review:deep';
+    reasons.push(`L2 workflow privilege/trigger escalation: ${workflowEscalations.join('; ')}`);
   }
 
   const impact = [...impactSet].sort();

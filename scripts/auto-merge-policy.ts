@@ -85,6 +85,7 @@ export interface AutoMergeInput {
   readonly requireReadyIssue?: boolean;
   readonly changedFiles?: readonly string[];
   readonly controlPlaneSafeOnly?: boolean;
+  readonly testDiff?: string;
 }
 
 export interface AutoMergeDecision {
@@ -130,17 +131,60 @@ export function parseBlockingRefNumbers(body: string): number[] {
 
 const normalize = (value: string): string => value.trim().toLowerCase();
 
+const CONTROL_PLANE_TEST_FILE_RE = /\.test\.(?:ts|mjs|js)$/;
+
 const CONTROL_PLANE_SAFE_PATTERNS: readonly RegExp[] = [
   /^docs\/.+/,
+  /^profile\/.+/,
   /^(?:.*\/)?README(?:\.[^/]+)?\.md$/i,
-  /\.test\.(?:ts|mjs|js)$/,
+  CONTROL_PLANE_TEST_FILE_RE,
 ];
 
 const CONTROL_PLANE_BLOCKED_PREFIXES: readonly string[] = ['.github/', 'config/'];
 const CONTROL_PLANE_BLOCKED_EXACT: ReadonlySet<string> = new Set([
+  'CODEOWNERS',
   'package.json',
   'pnpm-lock.yaml',
+  'pyproject.toml',
+  'uv.lock',
 ]);
+
+const REMOVED_TEST_OR_ASSERTION_RE =
+  /\b(?:it|test|describe)\s*\(|\bexpect\s*\(|\bassert(?:\.\w+)?\s*\(|\bdef\s+test_|\bself\.assert/;
+
+const DIFF_GIT_HEADER_RE = /^diff --git a\/(.+?) b\/(.+)$/;
+
+export function isControlPlaneTestFile(filePath: string): boolean {
+  const raw = String(filePath ?? '').trim();
+  if (!raw) return false;
+  const normalized = raw.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+  return CONTROL_PLANE_TEST_FILE_RE.test(normalized);
+}
+
+export function hasRemovedTestOrAssertion(diffText: string): boolean {
+  if (!diffText) return false;
+  const lines = diffText.split(/\r?\n/);
+  const hasDiffHeaders = lines.some((line) => DIFF_GIT_HEADER_RE.test(line));
+  let inTestFile = !hasDiffHeaders;
+
+  for (const line of lines) {
+    const headerMatch = DIFF_GIT_HEADER_RE.exec(line);
+    if (headerMatch) {
+      const aPath = headerMatch[1] ?? '';
+      const bPath = headerMatch[2] ?? '';
+      inTestFile = isControlPlaneTestFile(aPath) || isControlPlaneTestFile(bPath);
+      continue;
+    }
+    if (!inTestFile) continue;
+    if (line.startsWith('-') && !line.startsWith('---')) {
+      const removedContent = line.slice(1);
+      if (REMOVED_TEST_OR_ASSERTION_RE.test(removedContent)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 export function isControlPlaneSafeAutoMergeFile(filePath: string): boolean {
   const raw = String(filePath ?? '').trim();
@@ -211,9 +255,19 @@ function checkEligibility(input: AutoMergeInput): {
     if (!input.changedFiles || input.changedFiles.length === 0) {
       blockers.push('control-plane-changed-files-missing');
     } else {
+      let touchesTestFile = false;
       for (const filePath of input.changedFiles) {
         if (!isControlPlaneSafeAutoMergeFile(filePath)) {
           blockers.push(`control-plane-protected-file:${filePath.trim() || '(empty)'}`);
+        } else if (isControlPlaneTestFile(filePath)) {
+          touchesTestFile = true;
+        }
+      }
+      if (touchesTestFile) {
+        if (input.testDiff === undefined || !input.testDiff.trim()) {
+          blockers.push('control-plane-test-diff-missing');
+        } else if (hasRemovedTestOrAssertion(input.testDiff)) {
+          blockers.push('control-plane-test-assertion-removed');
         }
       }
     }
