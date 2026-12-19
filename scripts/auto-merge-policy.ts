@@ -83,6 +83,8 @@ export interface AutoMergeInput {
   readonly blockingRefs?: readonly BlockingRefSnapshot[];
   readonly allowedBranchPrefixes?: readonly string[];
   readonly requireReadyIssue?: boolean;
+  readonly changedFiles?: readonly string[];
+  readonly controlPlaneSafeOnly?: boolean;
 }
 
 export interface AutoMergeDecision {
@@ -127,6 +129,32 @@ export function parseBlockingRefNumbers(body: string): number[] {
 }
 
 const normalize = (value: string): string => value.trim().toLowerCase();
+
+const CONTROL_PLANE_SAFE_PATTERNS: readonly RegExp[] = [
+  /^docs\/.+/,
+  /^(?:.*\/)?README(?:\.[^/]+)?\.md$/i,
+  /\.test\.(?:ts|mjs|js)$/,
+];
+
+const CONTROL_PLANE_BLOCKED_PREFIXES: readonly string[] = ['.github/', 'config/'];
+const CONTROL_PLANE_BLOCKED_EXACT: ReadonlySet<string> = new Set([
+  'package.json',
+  'pnpm-lock.yaml',
+]);
+
+export function isControlPlaneSafeAutoMergeFile(filePath: string): boolean {
+  const raw = String(filePath ?? '').trim();
+  if (!raw || raw.startsWith('/') || raw.startsWith('\\')) return false;
+  const normalized = raw.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+  if (!normalized) return false;
+  const segments = normalized.split('/');
+  if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) return false;
+  if (CONTROL_PLANE_BLOCKED_EXACT.has(normalized)) return false;
+  if (CONTROL_PLANE_BLOCKED_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+    return false;
+  }
+  return CONTROL_PLANE_SAFE_PATTERNS.some((re) => re.test(normalized));
+}
 
 function checkEligibility(input: AutoMergeInput): {
   readonly eligible: boolean;
@@ -176,6 +204,18 @@ function checkEligibility(input: AutoMergeInput): {
     const state = normalize(ref.state);
     if (state !== 'closed') {
       blockers.push(`blocking-ref-#${ref.number}:${state || 'unknown'}`);
+    }
+  }
+
+  if (input.controlPlaneSafeOnly && !isReadyIssueExemptBranch) {
+    if (!input.changedFiles || input.changedFiles.length === 0) {
+      blockers.push('control-plane-changed-files-missing');
+    } else {
+      for (const filePath of input.changedFiles) {
+        if (!isControlPlaneSafeAutoMergeFile(filePath)) {
+          blockers.push(`control-plane-protected-file:${filePath.trim() || '(empty)'}`);
+        }
+      }
     }
   }
 

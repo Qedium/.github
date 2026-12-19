@@ -1,0 +1,141 @@
+name: Self Auto-Merge (Control Plane Safe Allowlist)
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - labeled
+      - unlabeled
+      - edited
+      - ready_for_review
+
+permissions:
+  contents: read
+
+concurrency:
+  group: self-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  self-auto-merge:
+    name: Evaluate & Sync Control-Plane Safe Auto-Merge
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+    steps:
+      - name: Checkout policy script only from main (never PR code)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Qedium/.github
+          ref: main
+          sparse-checkout: scripts/auto-merge-policy.ts
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '26'
+
+      - name: Evaluate control-plane safe eligibility and sync squash auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "Invalid PR number: '${PR_NUMBER}'" >&2
+            exit 1
+          fi
+
+          pr_json="$(gh pr view "$PR_NUMBER" --repo "$REPO" \
+            --json headRefName,baseRefName,isCrossRepository,isDraft,autoMergeRequest,labels,body)"
+
+          changed_files_raw="$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename')"
+          changed_files_json="$(CHANGED_RAW="$changed_files_raw" node -e '
+            const raw = process.env.CHANGED_RAW || "";
+            const files = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+            console.log(JSON.stringify(files));
+          ')"
+
+          PR_BODY="$(printf '%s' "$pr_json" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).body ?? "");')"
+          export PR_BODY
+          closing_json="$(node scripts/auto-merge-policy.ts --parse-closing-issues)"
+          blocking_nums_json="$(node scripts/auto-merge-policy.ts --parse-blocking-refs)"
+
+          linked_json="$(CLOSING="$closing_json" REPO="$REPO" node -e '
+            const { execFileSync } = require("node:child_process");
+            const nums = JSON.parse(process.env.CLOSING || "[]");
+            const repo = process.env.REPO;
+            const out = [];
+            for (const n of nums) {
+              try {
+                const raw = execFileSync("gh", ["api", "repos/" + repo + "/issues/" + n], { encoding: "utf8" });
+                const issue = JSON.parse(raw);
+                if (issue.pull_request) continue;
+                out.push({ number: n, labels: (issue.labels || []).map((l) => l.name) });
+              } catch {
+                // Skip inaccessible or deleted issue references
+              }
+            }
+            console.log(JSON.stringify(out));
+          ')"
+
+          blocking_json="$(BLOCKING="$blocking_nums_json" REPO="$REPO" node -e '
+            const { execFileSync } = require("node:child_process");
+            const nums = JSON.parse(process.env.BLOCKING || "[]");
+            const repo = process.env.REPO;
+            const out = [];
+            for (const n of nums) {
+              try {
+                const raw = execFileSync("gh", ["api", "repos/" + repo + "/issues/" + n], { encoding: "utf8" });
+                const item = JSON.parse(raw);
+                out.push({ number: n, state: String(item.state || "unknown").toLowerCase() });
+              } catch {
+                // Fail closed when a declared blocker cannot be verified
+                out.push({ number: n, state: "unknown" });
+              }
+            }
+            console.log(JSON.stringify(out));
+          ')"
+
+          AUTO_MERGE_INPUT_JSON="$(PR_JSON="$pr_json" LINKED="$linked_json" BLOCKING="$blocking_json" CHANGED="$changed_files_json" node -e '
+            const pr = JSON.parse(process.env.PR_JSON);
+            const linkedIssues = JSON.parse(process.env.LINKED || "[]");
+            const blockingRefs = JSON.parse(process.env.BLOCKING || "[]");
+            const changedFiles = JSON.parse(process.env.CHANGED || "[]");
+            console.log(JSON.stringify({
+              headRefName: pr.headRefName || "",
+              baseRefName: pr.baseRefName || "",
+              isCrossRepository: Boolean(pr.isCrossRepository),
+              isDraft: Boolean(pr.isDraft),
+              autoMergeEnabled: Boolean(pr.autoMergeRequest),
+              prLabels: (pr.labels || []).map((l) => l.name),
+              linkedIssues,
+              blockingRefs,
+              changedFiles,
+              controlPlaneSafeOnly: true,
+              requireReadyIssue: false,
+            }));
+          ')"
+          export AUTO_MERGE_INPUT_JSON
+
+          decision="$(node scripts/auto-merge-policy.ts)"
+          echo "Self auto-merge decision for #${PR_NUMBER}: ${decision}"
+
+          action="$(printf '%s' "$decision" | node -e 'const fs=require("node:fs"); const d=JSON.parse(fs.readFileSync(0,"utf8")); console.log(d.action ?? (d.enable ? "enable" : "noop"));')"
+          if [ "$action" = "enable" ]; then
+            gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --squash
+            echo "Enabled squash auto-merge on ${REPO}#${PR_NUMBER}."
+          elif [ "$action" = "disable" ]; then
+            gh pr merge "$PR_NUMBER" --repo "$REPO" --disable-auto
+            echo "Revoked auto-merge on ${REPO}#${PR_NUMBER}."
+          else
+            echo "No auto-merge change needed for ${REPO}#${PR_NUMBER}."
+          fi

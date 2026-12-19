@@ -56,6 +56,26 @@ describe('control-plane workflow security & PR-only contracts', () => {
     expect(content).toContain('--disable-auto');
   });
 
+  it('self-auto-merge.yml runs pull_request (same-repo only, never pull_request_target) with sparse-checkout from main, paginated files, controlPlaneSafeOnly, and pinned SHAs', () => {
+    const content = readWorkflow('self-auto-merge.yml');
+    expect(content).toContain('pull_request:');
+    expect(content).not.toContain('pull_request_target');
+    expect(content).toContain('github.event.pull_request.head.repo.full_name == github.repository');
+    expect(content).toMatch(/^permissions:\s*\n\s+contents:\s*read\b/m);
+    expect(content).toContain('sparse-checkout: scripts/auto-merge-policy.ts');
+    expect(content).toContain('ref: main');
+    expect(content).toContain('persist-credentials: false');
+    expect(content).toContain('gh api --paginate');
+    expect(content).toContain('controlPlaneSafeOnly: true');
+    expect(content).toContain('requireReadyIssue: false');
+    expect(content).toContain('--disable-auto');
+    const usesLines = [...content.matchAll(/^\s*uses:\s*([^\s#]+)/gm)].map((m) => m[1] ?? '');
+    expect(usesLines.length).toBeGreaterThan(0);
+    for (const target of usesLines) {
+      expect(target).toMatch(/^[^@]+@[0-9a-f]{40}$/);
+    }
+  });
+
   it('ci-refresh-open-prs.yml configures concurrency queue lock, passes PR labels, and runs cycle detection converting cycle PRs to Draft', () => {
     const content = readWorkflow('ci-refresh-open-prs.yml');
     expect(content).toMatch(
