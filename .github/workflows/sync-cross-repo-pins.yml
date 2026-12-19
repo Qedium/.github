@@ -8,6 +8,8 @@ on:
       - '.github/workflows/_reusable-pr-comment.yml'
       - '.github/workflows/ci-refresh-open-prs.yml'
       - 'scripts/auto-merge-policy.ts'
+      - 'scripts/pr-refresh-policy.ts'
+      - 'scripts/lib/pr-diff-policy.ts'
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:

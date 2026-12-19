@@ -14,10 +14,9 @@ on:
         type: string
         default: ci.yml
       control_plane_ref:
-        description: Git ref or 40-char SHA of Qedium/.github to load pr-refresh-policy.ts from
-        required: false
+        description: Immutable 40-char commit SHA of Qedium/.github to load pr-refresh-policy.ts from
+        required: true
         type: string
-        default: main
       node_version:
         description: Node.js version (>= 24) for running native TypeScript script
         required: false
@@ -38,14 +37,21 @@ jobs:
     name: Refresh Open PRs Affected by Base Gate Updates
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    concurrency:
-      group: ci-refresh-open-prs-${{ github.repository }}
-      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: write
       actions: write
     steps:
+      - name: Validate control_plane_ref is an immutable 40-char SHA
+        env:
+          CONTROL_PLANE_REF: ${{ inputs.control_plane_ref }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${CONTROL_PLANE_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=Invalid control_plane_ref::Expected an immutable 40-char lowercase hexadecimal commit SHA."
+            exit 1
+          fi
+
       - name: Checkout caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
