@@ -67,7 +67,7 @@ jobs:
           fi
 
           pr_json="$(gh pr view "$PR_NUMBER" --repo "$REPO" \
-            --json headRefName,isCrossRepository,isDraft,autoMergeRequest,labels,body)"
+            --json headRefName,baseRefName,isCrossRepository,isDraft,autoMergeRequest,labels,body)"
 
           PR_BODY="$(printf '%s' "$pr_json" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).body ?? "");')"
           export PR_BODY
@@ -116,6 +116,7 @@ jobs:
             const blockingRefs = JSON.parse(process.env.BLOCKING || "[]");
             console.log(JSON.stringify({
               headRefName: pr.headRefName || "",
+              baseRefName: pr.baseRefName || "",
               isCrossRepository: Boolean(pr.isCrossRepository),
               isDraft: Boolean(pr.isDraft),
               autoMergeEnabled: Boolean(pr.autoMergeRequest),
