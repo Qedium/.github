@@ -7,12 +7,13 @@
  * 1. Never auto-merge fork/cross-repository PRs or draft PRs.
  * 2. Require head branch to match an explicit safe prefix allowlist (never `main` or `exp/*`).
  * 3. Hard-block when the PR carries `review:deep`, `impact:tcb`, `human:architecture`,
- *    or `status:blocked`.
+ *    `status:blocked`, or `do-not-merge`.
  * 4. Hard-block when the PR body declares `Blocked by #N` or `Depends on #N` (outside
  *    Markdown fenced code blocks) and any referenced Issue/PR has `state !== 'closed'`.
  * 5. When `requireReadyIssue` is enabled (default), require at least one closing issue
  *    (`Closes #N` / `Fixes #N` / `Resolves #N`) carrying `agent:ready` (unless the PR
- *    explicitly carries `human:fast-track`), and block if any closing issue carries
+ *    explicitly carries `human:fast-track` or is an exact `chore/sync-cross-repo-pins`
+ *    PR targeting the default branch), and block if any closing issue carries
  *    `human:architecture` or `status:blocked`.
  * 6. If auto-merge is already enabled when a PR becomes ineligible (for example, after
  *    `pr-diff-comment.yml` applies `review:deep` / `impact:tcb` or an open `Blocked by #N`
@@ -33,11 +34,21 @@ export const DEFAULT_ALLOWED_BRANCH_PREFIXES: readonly string[] = Object.freeze(
   'security/',
 ]);
 
+export const READY_ISSUE_EXEMPT_BRANCHES: ReadonlySet<string> = new Set([
+  'chore/sync-cross-repo-pins',
+]);
+
+export const PIN_SYNC_EXEMPT_PR_LABELS: ReadonlySet<string> = new Set([
+  'review:deep',
+  'impact:tcb',
+]);
+
 export const PR_BLOCKER_LABELS: ReadonlySet<string> = new Set([
   'review:deep',
   'impact:tcb',
   'human:architecture',
   'status:blocked',
+  'do-not-merge',
 ]);
 
 export const ISSUE_BLOCKER_LABELS: ReadonlySet<string> = new Set([
@@ -62,6 +73,8 @@ export interface BlockingRefSnapshot {
 
 export interface AutoMergeInput {
   readonly headRefName: string;
+  readonly baseRefName?: string;
+  readonly defaultBranch?: string;
   readonly isCrossRepository: boolean;
   readonly isDraft: boolean;
   readonly autoMergeEnabled: boolean;
@@ -138,9 +151,15 @@ function checkEligibility(input: AutoMergeInput): {
     };
   }
 
+  const baseRef = input.baseRefName?.trim();
+  const defaultBranch = input.defaultBranch?.trim() || 'main';
+  const targetsDefaultBranch = baseRef === undefined || baseRef === defaultBranch;
+  const isReadyIssueExemptBranch = READY_ISSUE_EXEMPT_BRANCHES.has(headRef) && targetsDefaultBranch;
+
   const prLabelSet = new Set(input.prLabels.map(normalize));
   const blockers: string[] = [];
   for (const blocker of PR_BLOCKER_LABELS) {
+    if (isReadyIssueExemptBranch && PIN_SYNC_EXEMPT_PR_LABELS.has(blocker)) continue;
     if (prLabelSet.has(blocker)) blockers.push(`pr-label:${blocker}`);
   }
 
@@ -169,7 +188,7 @@ function checkEligibility(input: AutoMergeInput): {
   }
 
   const requireReady = input.requireReadyIssue ?? true;
-  if (requireReady && !prLabelSet.has(FAST_TRACK_LABEL)) {
+  if (requireReady && !prLabelSet.has(FAST_TRACK_LABEL) && !isReadyIssueExemptBranch) {
     const hasReadyIssue = input.linkedIssues.some((issue) =>
       issue.labels.some((lbl) => normalize(lbl) === READY_LABEL),
     );

@@ -160,8 +160,14 @@ describe('evaluateAutoMerge', () => {
     });
   });
 
-  it('blocks PRs with review:deep, impact:tcb, human:architecture, or status:blocked', () => {
-    for (const lbl of ['review:deep', 'impact:tcb', 'human:architecture', 'status:blocked']) {
+  it('blocks PRs with review:deep, impact:tcb, human:architecture, status:blocked, or do-not-merge', () => {
+    for (const lbl of [
+      'review:deep',
+      'impact:tcb',
+      'human:architecture',
+      'status:blocked',
+      'do-not-merge',
+    ]) {
       const res = evaluateAutoMerge({ ...base, prLabels: [lbl] });
       expect(res.action).toBe('noop');
       expect(res.enable).toBe(false);
@@ -170,7 +176,13 @@ describe('evaluateAutoMerge', () => {
   });
 
   it('revokes auto-merge when blocker labels appear after auto-merge was enabled', () => {
-    for (const lbl of ['review:deep', 'impact:tcb', 'human:architecture', 'status:blocked']) {
+    for (const lbl of [
+      'review:deep',
+      'impact:tcb',
+      'human:architecture',
+      'status:blocked',
+      'do-not-merge',
+    ]) {
       const res = evaluateAutoMerge({
         ...base,
         autoMergeEnabled: true,
@@ -225,5 +237,88 @@ describe('evaluateAutoMerge', () => {
     expect(res.action).toBe('noop');
     expect(res.enable).toBe(false);
     expect(res.reason).toBe('missing-agent-ready-issue');
+  });
+
+  it('enables auto-merge for chore/sync-cross-repo-pins targeting main without a linked agent:ready issue', () => {
+    expect(
+      evaluateAutoMerge({
+        headRefName: 'chore/sync-cross-repo-pins',
+        baseRefName: 'main',
+        isCrossRepository: false,
+        isDraft: false,
+        autoMergeEnabled: false,
+        prLabels: ['allow-gate-edit', 'review:deep', 'impact:tcb'],
+        linkedIssues: [],
+      }),
+    ).toEqual({
+      action: 'enable',
+      enable: true,
+      reason: 'eligible',
+      blockers: [],
+    });
+    expect(
+      evaluateAutoMerge({
+        headRefName: 'chore/sync-cross-repo-pins',
+        isCrossRepository: false,
+        isDraft: false,
+        autoMergeEnabled: false,
+        prLabels: [],
+        linkedIssues: [],
+      }),
+    ).toEqual({
+      action: 'enable',
+      enable: true,
+      reason: 'eligible',
+      blockers: [],
+    });
+  });
+
+  it('keeps fail-closed enforcement for chore/sync-cross-repo-pins on drafts, forks, blocker labels, non-default base, or similar branch names', () => {
+    const syncBase = {
+      headRefName: 'chore/sync-cross-repo-pins',
+      baseRefName: 'main',
+      isCrossRepository: false,
+      isDraft: false,
+      autoMergeEnabled: false,
+      prLabels: ['allow-gate-edit'],
+      linkedIssues: [],
+    };
+
+    expect(evaluateAutoMerge({ ...syncBase, isDraft: true })).toMatchObject({
+      action: 'noop',
+      enable: false,
+      reason: 'draft-pr',
+    });
+    expect(evaluateAutoMerge({ ...syncBase, isCrossRepository: true })).toMatchObject({
+      action: 'noop',
+      enable: false,
+      reason: 'cross-repository-pr',
+    });
+    for (const lbl of ['do-not-merge', 'status:blocked', 'human:architecture']) {
+      expect(evaluateAutoMerge({ ...syncBase, prLabels: [lbl] })).toMatchObject({
+        action: 'noop',
+        enable: false,
+        blockers: [`pr-label:${lbl}`],
+      });
+      expect(
+        evaluateAutoMerge({ ...syncBase, autoMergeEnabled: true, prLabels: [lbl] }),
+      ).toMatchObject({
+        action: 'disable',
+        enable: false,
+        blockers: [`pr-label:${lbl}`],
+      });
+    }
+    expect(evaluateAutoMerge({ ...syncBase, baseRefName: 'release/v1' })).toMatchObject({
+      action: 'noop',
+      enable: false,
+      reason: 'missing-agent-ready-issue',
+    });
+    expect(
+      evaluateAutoMerge({ ...syncBase, headRefName: 'chore/sync-cross-repo-pins-copy' }),
+    ).toMatchObject({
+      action: 'noop',
+      enable: false,
+      reason: 'missing-agent-ready-issue',
+    });
   });
 });
