@@ -2,6 +2,8 @@
 
 > **English** | **[简体中文](https://github.com/Qedium/.github/blob/main/profile/README.zh-CN.md)**
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25445877.svg)](https://doi.org/10.5281/zenodo.25445877)
+
 **Advancing mathematical equity through zero-install formal verification.**  
 Qedium builds a browser-native Lean 4.36.0 compiler, full LSP language server, and interactive proof curriculum that run 100% locally in WebAssembly—no local toolchain setup, no cloud queues, just open a tab and verify real mathematics.
 
