@@ -2,6 +2,8 @@
 
 > **[English](https://github.com/Qedium)** | **简体中文**
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25445877.svg)](https://doi.org/10.5281/zenodo.25445877)
+
 **通过零安装形式化验证，推动数学平权。**  
 Qedium 打造 100% 浏览器本地运行的 Lean 4.36.0 WebAssembly 真编译器、完整 LSP 语言服务与交互式证明课程——无需配置本地工具链、无需云端排队，打开网页即可写下由机器严格验证的数学证明。
 
