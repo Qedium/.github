@@ -3,16 +3,16 @@
   "sessionStartContext": [
     "[Qedium lean-init-ide Agent Rules / 协作铁律]",
     "1. 4-Lane Claim Lock / 四车道认领锁: Claim an issue with `lane:agent-1..4,status:in-progress` before coding; never push directly to `main`; 1 issue = 1 branch = 1 PR.",
-    "2. Anti-Tamper Boundaries / 防篡改红线: Never modify `.github/workflows/**`, `.trae/hooks.json`, `scripts/check-*`, `scripts/verify-*`, `scripts/trae-hook-guard.mjs`, or `AGENTS.md` without `allow-gate-edit`; never write root `TODO.md`.",
+    "2. Anti-Tamper Boundaries / 防篡改红线: Never modify `.github/workflows/**`, `.github/trae-hook-guard.json`, `.trae/hooks.json`, `scripts/check-*`, `scripts/verify-*`, or `AGENTS.md` without `allow-gate-edit`; never write root `TODO.md`.",
     "3. Bilingual PR Format / 双语 PR 门禁: Conventional Commits English title; `<details><summary>简体中文</summary>...</details>` BEFORE `## Summary`; `## Verification` with `- [x]` checkboxes (`human:fast-track` exempts urgent human PRs).",
     "4. Stop Discipline / 释放槽位: Once PR is OPEN, CI is green, and working tree is clean & pushed, stop immediately to release the lane slot."
   ],
   "allowTestFiles": true,
   "humanGateLabels": ["review:deep", "impact:tcb", "human:architecture", "needs-human-review"],
   "protectedExact": [
+    ".github/trae-hook-guard.json",
     ".trae/hooks.json",
-    "scripts/check-agent-guard.test.mjs",
-    "scripts/trae-hook-guard.mjs"
+    "scripts/check-agent-guard.test.mjs"
   ],
   "protectedPrefixes": [".github/workflows/", ".github/actions/", "scripts/e2e/"],
   "protectedRegexes": [
