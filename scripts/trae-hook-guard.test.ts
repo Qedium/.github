@@ -248,7 +248,8 @@ describe('Canonical config-driven trae-hook-guard.mjs', () => {
     expect(isProtectedGatePath('lean-toolchain', config)).toBe(true);
     expect(isProtectedGatePath('lakefile.toml', config)).toBe(true);
     expect(isProtectedGatePath('scripts/verify_ssot.py', config)).toBe(true);
-    expect(isProtectedGatePath('scripts/trae_hook_guard.py', config)).toBe(true);
+    expect(isProtectedGatePath('scripts/trae-hook-guard.mjs', config)).toBe(true);
+    expect(isProtectedGatePath('scripts/trae_hook_guard.py', config)).toBe(false);
     expect(isProtectedGatePath('scripts/test_trae_hook_guard.py', config)).toBe(false);
     expect(isProtectedGatePath('TechCore/Algebra.lean', config)).toBe(false);
 

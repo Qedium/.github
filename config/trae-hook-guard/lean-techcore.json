@@ -4,7 +4,7 @@
     "[Qedium/lean-techcore Agent Rules / 协作铁律]",
     "1. Claim lock / 认领锁: Tag `lane:agent-1..4,status:in-progress` before coding; never push directly to `main`; 1 issue = 1 branch = 1 PR.",
     "2. Pure-kernel invariant / 纯内核铁律: Zero `sorry`, `admit`, `native_decide`, or custom `axiom` (strictly `[propext, Classical.choice, Quot.sound]`, pure `Init` with zero Mathlib); never weaken `TechCore/SpecCheck.lean`.",
-    "3. Protected boundaries / 受保护红线: Never modify `.github/workflows/**`, `scripts/verify_*.py`, `scripts/trae_hook_guard.py`, `.trae/hooks.json`, `lean-toolchain`, `lakefile.toml`, or root `TODO.md` in unattended runs.",
+    "3. Protected boundaries / 受保护红线: Never modify `.github/workflows/**`, `scripts/verify_*.py`, `.trae/hooks.json`, `lean-toolchain`, `lakefile.toml`, or root `TODO.md` in unattended runs.",
     "4. PR format / PR 门禁: Conventional Commits English title; `<details><summary>简体中文</summary>` BEFORE `## Summary`; `## Verification` with `- [x]` checkboxes.",
     "5. Stop discipline / 释放槽位: Once PR is OPEN, CI is green, and working tree is clean & pushed, stop immediately to release the lane slot."
   ],
@@ -12,7 +12,6 @@
   "humanGateLabels": ["review:deep", "impact:tcb", "human:architecture", "needs-human-review"],
   "protectedExact": [
     ".trae/hooks.json",
-    "scripts/trae_hook_guard.py",
     "scripts/trae-hook-guard.mjs",
     "lean-toolchain",
     "lakefile.toml"

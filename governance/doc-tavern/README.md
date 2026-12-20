@@ -4,7 +4,7 @@ This directory is the thin organization pointer for **Doc Tavern v5.0** across a
 
 ## Canonical sources
 
-- **Qedium domain expert pack**: [`.github/tavern-experts.md`](../../.github/tavern-experts.md) — organization-local `D1`–`D5` domain experts loaded on demand by the universal `00 Dispatch Router` under **Doc Tavern v5.0**.
+- **Qedium domain expert pack**: [`.github/tavern-experts.md`](../../.github/tavern-experts.md) — organization-local `D1`–`D6` domain experts loaded on demand by the universal `00 Dispatch Router` under **Doc Tavern v5.0**.
 - **Universal core**: Doc Tavern v5.0 universal roles `00`–`12` (router, tavern keeper, fact-checker, and selectable critics) operate alongside the domain expert pack. Do not duplicate persona prompt files into individual repositories.
 - **Public review archive**: [Doc Tavern（文档酒馆）](https://github.com/Qedium/lean-init-ide/discussions/categories/doc-tavern-文档酒馆).
 
@@ -13,4 +13,4 @@ This directory is the thin organization pointer for **Doc Tavern v5.0** across a
 - `Qedium/.github`: `GOVERNANCE.md`, `README.md`, and this pointer reference Doc Tavern v5.0 and [`.github/tavern-experts.md`](../../.github/tavern-experts.md).
 - `Qedium/lean-init-ide`, `Qedium/lean4-wasm`, and `Qedium/lean-techcore`: their `AGENTS.md` and `README*.md` governance notes point to this pointer and the organization domain expert pack.
 
-The retired v4 `00`–`20` persona numbering collided with the v5.0 universal core and has been removed; use `00`–`12` for universal roles and `D1`–`D5` for Qedium domain experts.
+The retired v4 `00`–`20` persona numbering collided with the v5.0 universal core and has been removed; use `00`–`12` for universal roles and `D1`–`D6` for Qedium domain experts.
