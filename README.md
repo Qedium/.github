@@ -1,5 +1,7 @@
 # Qedium / `.github`
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25445877.svg)](https://doi.org/10.5281/zenodo.25445877)
+
 Organization control plane for **[Qedium](https://github.com/Qedium)** — community health defaults, shared CI composite actions, org-wide Doc Tavern v5.0 governance, and automated profile & sponsor wall pipelines.
 
 ## Contents
