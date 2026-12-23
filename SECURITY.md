@@ -4,7 +4,7 @@ Qedium runs a Lean 4 compiler and language server entirely inside the browser. S
 
 ## Reporting a vulnerability
 
-- **Preferred:** use GitHub Private Vulnerability Reporting on the affected repository (`Qedium/lean-init-ide` or `Qedium/lean4-wasm`) under the **Security** tab.
+- **Preferred:** use GitHub Private Vulnerability Reporting on the affected repository (`Qedium/lean-init-ide`, `Qedium/lean4-wasm`, `Qedium/lean-techcore`, or `Qedium/.github`) under the **Security** tab.
 - **Alternative:** email [sumingkai1@outlook.com](mailto:sumingkai1@outlook.com) with a subject starting with `[SECURITY]`.
 - **Do not** open public issues, discussions, or pull requests that disclose an unpatched vulnerability.
 

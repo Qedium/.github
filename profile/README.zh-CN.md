@@ -11,19 +11,21 @@ Qedium 打造 100% 浏览器本地运行的 Lean 4.36.0 WebAssembly 真编译器
 
 ## 核心仓库与架构
 
-我们将浏览器前端应用与底层 WebAssembly 编译运行时拆分为两个独立仓库，通过版本化资产契约解耦，减少胶水代码并让协作者聚焦各自领域：
+我们将浏览器前端应用、底层 WebAssembly 编译运行时与纯 `Init` Lean 核心库拆分为三个独立仓库，通过版本化资产契约解耦，减少胶水代码并让协作者聚焦各自领域：
 
 | 仓库                                                                | 核心职责                                                                                                                   | 适合哪类协作者                                                 |
 | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | **[Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide)** | 浏览器原生 Lean 4.36.0 IDE、27 节双语课程、证明游戏（NNG4 / 集合论 / 逻辑）、挑战场与全量 Mathlib 4（10,035 模块）按需加载 | 数学/CS 教师与学生、Lean 爱好者、前端开发者、翻译志愿者        |
 | **[Qedium/lean4-wasm](https://github.com/Qedium/lean4-wasm)**       | `leanprover/lean4` 的 WebAssembly 软 Fork（`wasm32` / 实验性 `wasm64`）、分片资产构建链与版本化发布清单                    | 系统/编译器工程师、C++/Emscripten、WebAssembly 与 CI/CD 维护者 |
+| **[Qedium/lean-techcore](https://github.com/Qedium/lean-techcore)** | 零 Mathlib、纯 `Init` 的 Lean 4.36.0 数学与策略核心库（经 `nanoda` 核验）                                                  | 形式化数学作者、策略开发者、Lean 内核审计者                    |
 
 ```mermaid
 flowchart LR
+  T["lean-techcore<br/>纯 Init Lean 核心与策略库"]
   W["lean4-wasm<br/>软 Fork 与分片资产构建"]
   C["版本化资产契约<br/>Manifest · SHA-256 · olean 分片"]
   I["lean-init-ide<br/>同源 /cdn/ · R2 · 浏览器 Web Worker LSP"]
-  W --> C --> I
+  T -->|"upstream-packages.json"| W --> C --> I
 ```
 
 ## 路线图
@@ -55,7 +57,7 @@ flowchart LR
 _本区块由 Qedium 各公开仓库 Discussions 与 Issues 自动刷新；问答、提案、翻译认领与教学反馈请走 Discussions，可由 PR 关闭的工程任务与缺陷走 Issues。_
 <!-- AUTO:END -->
 
-欢迎直接认领上方的开放讨论或工程任务：教学反馈、题库共创与多语言翻译请走 **Discussions**，前端与课程改动请提交至 [`lean-init-ide`](https://github.com/Qedium/lean-init-ide)，WASM 运行时与 CI 改动请提交至 [`lean4-wasm`](https://github.com/Qedium/lean4-wasm)。详见[贡献指南](https://github.com/Qedium/.github/blob/main/CONTRIBUTING.md)与[社区支持](https://github.com/Qedium/.github/blob/main/SUPPORT.md)。
+欢迎直接认领上方的开放讨论或工程任务：教学反馈、题库共创与多语言翻译请走 **Discussions**，前端与课程改动请提交至 [`lean-init-ide`](https://github.com/Qedium/lean-init-ide)，WASM 运行时与 CI 改动请提交至 [`lean4-wasm`](https://github.com/Qedium/lean4-wasm)，纯 `Init` 核心与策略库改动请提交至 [`lean-techcore`](https://github.com/Qedium/lean-techcore)。详见[贡献指南](https://github.com/Qedium/.github/blob/main/CONTRIBUTING.md)与[社区支持](https://github.com/Qedium/.github/blob/main/SUPPORT.md)。
 
 ## 赞助与合作
 

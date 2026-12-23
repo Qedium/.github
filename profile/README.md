@@ -11,19 +11,21 @@ Qedium builds a browser-native Lean 4.36.0 compiler, full LSP language server, a
 
 ## Repositories & Architecture
 
-We separate the browser application from the WebAssembly compiler runtime behind a versioned asset contract to keep glue code minimal and contributions focused:
+We separate the browser application, the WebAssembly compiler runtime, and the pure-`Init` Lean core library behind versioned asset contracts to keep glue code minimal and contributions focused:
 
-| Repository                                                          | Focus                                                                                                                                                    | Best For                                             |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| **[Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide)** | Browser-native Lean 4.36.0 IDE, 27 bilingual lessons, Proof Games (NNG4 / Set Theory / Logic), challenges, and on-demand full Mathlib 4 (10,035 modules) | Educators, Lean learners, frontend devs, translators |
-| **[Qedium/lean4-wasm](https://github.com/Qedium/lean4-wasm)**       | Soft fork of `leanprover/lean4` targeting WebAssembly (`wasm32` / experimental `wasm64`), sharded asset build chain, and versioned release manifests     | Systems, C++/Emscripten, WebAssembly & CI engineers  |
+| Repository                                                          | Focus                                                                                                                                                    | Best For                                                     |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| **[Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide)** | Browser-native Lean 4.36.0 IDE, 27 bilingual lessons, Proof Games (NNG4 / Set Theory / Logic), challenges, and on-demand full Mathlib 4 (10,035 modules) | Educators, Lean learners, frontend devs, translators         |
+| **[Qedium/lean4-wasm](https://github.com/Qedium/lean4-wasm)**       | Soft fork of `leanprover/lean4` targeting WebAssembly (`wasm32` / experimental `wasm64`), sharded asset build chain, and versioned release manifests     | Systems, C++/Emscripten, WebAssembly & CI engineers          |
+| **[Qedium/lean-techcore](https://github.com/Qedium/lean-techcore)** | Zero-Mathlib, pure-`Init` Lean 4.36.0 mathematics & tactics core library (`nanoda`-verified)                                                             | Formal math authors, tactic developers, Lean kernel auditors |
 
 ```mermaid
 flowchart LR
+  T["lean-techcore<br/>Pure-Init Lean core &amp; tactics"]
   W["lean4-wasm<br/>Soft fork &amp; sharded asset builds"]
   C["Versioned Asset Contract<br/>Manifests · SHA-256 · olean chunks"]
   I["lean-init-ide<br/>Same-origin /cdn/ · R2 · Web Worker LSP"]
-  W --> C --> I
+  T -->|"upstream-packages.json"| W --> C --> I
 ```
 
 ## Roadmap
@@ -55,7 +57,7 @@ flowchart LR
 _Refreshed automatically from GitHub Discussions & Issues across public Qedium repositories; use Discussions for Q&A, ideas, i18n & pedagogy, and Issues for actionable engineering work._
 <!-- AUTO:END -->
 
-Pick any open discussion or issue above to jump in: use **Discussions** for pedagogy feedback, Proof Arcade ideas, and i18n, or submit PRs to [`lean-init-ide`](https://github.com/Qedium/lean-init-ide) (frontend & curriculum) and [`lean4-wasm`](https://github.com/Qedium/lean4-wasm) (WebAssembly runtime & CI). See our [Contributing Guide](https://github.com/Qedium/.github/blob/main/CONTRIBUTING.md) and [Support Guide](https://github.com/Qedium/.github/blob/main/SUPPORT.md).
+Pick any open discussion or issue above to jump in: use **Discussions** for pedagogy feedback, Proof Arcade ideas, and i18n, or submit PRs to [`lean-init-ide`](https://github.com/Qedium/lean-init-ide) (frontend & curriculum), [`lean4-wasm`](https://github.com/Qedium/lean4-wasm) (WebAssembly runtime & CI), and [`lean-techcore`](https://github.com/Qedium/lean-techcore) (pure-`Init` Lean core & tactics). See our [Contributing Guide](https://github.com/Qedium/.github/blob/main/CONTRIBUTING.md) and [Support Guide](https://github.com/Qedium/.github/blob/main/SUPPORT.md).
 
 ## Sponsorship & Collaboration
 
