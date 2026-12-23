@@ -81,7 +81,7 @@ jobs:
           fi
 
           pr_json="$(gh pr view "$PR_NUMBER" --repo "$REPO" \
-            --json headRefName,baseRefName,isCrossRepository,isDraft,autoMergeRequest,labels,body)"
+            --json headRefName,baseRefName,isCrossRepository,isDraft,autoMergeRequest,labels,body,author)"
 
           PR_BODY="$(printf '%s' "$pr_json" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).body ?? "");')"
           export PR_BODY
@@ -99,8 +99,14 @@ jobs:
                 const issue = JSON.parse(raw);
                 if (issue.pull_request) continue;
                 out.push({ number: n, labels: (issue.labels || []).map((l) => l.name) });
-              } catch {
-                // Skip inaccessible or deleted issue references
+              } catch (err) {
+                const errText = [err && err.stderr, err && err.stdout, err && err.message].filter(Boolean).join("\n");
+                if (/\b404\b|\bNot Found\b/i.test(errText)) {
+                  // Skip deleted or non-existent issue references
+                  continue;
+                }
+                console.error("Failed to fetch closing issue #" + n + " (failing closed): " + errText.trim());
+                out.push({ number: n, labels: ["status:blocked"] });
               }
             }
             console.log(JSON.stringify(out));
@@ -136,13 +142,22 @@ jobs:
             console.log(JSON.stringify(lines.map((l) => JSON.parse(l)).filter((f) => f.status === "removed").map((f) => f.filename)));
           ')"
 
+          head_ref="$(printf '%s' "$pr_json" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).headRefName ?? "");')"
+          pin_sync_diff_only="false"
+          pr_diff=""
           has_protected="$(CHANGED_FILES_JSON="$changed_files_json" node scripts/auto-merge-policy.ts --has-protected-test-files)"
+          if [ "$has_protected" = "true" ] || [ "$head_ref" = "chore/sync-cross-repo-pins" ]; then
+            pr_diff="$(gh pr diff "$PR_NUMBER" --repo "$REPO")"
+          fi
           if [ "$has_protected" = "true" ]; then
-            PROTECTED_TEST_DIFF="$(gh pr diff "$PR_NUMBER" --repo "$REPO")"
+            PROTECTED_TEST_DIFF="$pr_diff"
             export PROTECTED_TEST_DIFF
           fi
+          if [ "$head_ref" = "chore/sync-cross-repo-pins" ]; then
+            pin_sync_diff_only="$(PIN_SYNC_DIFF="$pr_diff" node scripts/auto-merge-policy.ts --is-pin-sync-diff)"
+          fi
 
-          AUTO_MERGE_INPUT_JSON="$(PR_JSON="$pr_json" LINKED="$linked_json" BLOCKING="$blocking_json" REQUIRE_READY="$REQUIRE_READY" CHANGED="$changed_files_json" DELETED="$deleted_files_json" node -e '
+          AUTO_MERGE_INPUT_JSON="$(PR_JSON="$pr_json" LINKED="$linked_json" BLOCKING="$blocking_json" REQUIRE_READY="$REQUIRE_READY" CHANGED="$changed_files_json" DELETED="$deleted_files_json" PIN_SYNC_DIFF_ONLY="$pin_sync_diff_only" node -e '
             const pr = JSON.parse(process.env.PR_JSON);
             const linkedIssues = JSON.parse(process.env.LINKED || "[]");
             const blockingRefs = JSON.parse(process.env.BLOCKING || "[]");
@@ -151,6 +166,7 @@ jobs:
             console.log(JSON.stringify({
               headRefName: pr.headRefName || "",
               baseRefName: pr.baseRefName || "",
+              prAuthor: (pr.author && pr.author.login) || "",
               isCrossRepository: Boolean(pr.isCrossRepository),
               isDraft: Boolean(pr.isDraft),
               autoMergeEnabled: Boolean(pr.autoMergeRequest),
@@ -159,6 +175,7 @@ jobs:
               blockingRefs,
               changedFiles,
               deletedFiles,
+              pinSyncDiffOnly: process.env.PIN_SYNC_DIFF_ONLY === "true",
               requireReadyIssue: process.env.REQUIRE_READY !== "false",
             }));
           ')"
