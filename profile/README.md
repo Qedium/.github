@@ -2,7 +2,7 @@
 
 > **English** | **[简体中文](https://github.com/Qedium/.github/blob/main/profile/README.zh-CN.md)**
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25445877.svg)](https://doi.org/10.5281/zenodo.25445877)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25445877.svg)](https://doi.org/10.5281/zenodo.25445877) [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--2312--6913-A6CE39?style=flat-square&logo=orcid&logoColor=white)](https://orcid.org/0009-0008-2312-6913)
 
 **Advancing mathematical equity through zero-install formal verification.**  
 Qedium builds a browser-native Lean 4.36.0 compiler, full LSP language server, and interactive proof curriculum that run 100% locally in WebAssembly—no local toolchain setup, no cloud queues, just open a tab and verify real mathematics.
@@ -63,6 +63,7 @@ Our open-source core remains free to advance mathematical equity; sponsorships a
 
 - **Sponsor**: [Ko-fi (USD / PayPal)](https://ko-fi.com/androidpeople) · [Afdian / 爱发电 (CNY)](https://ifdian.net/a/androidpeople)
 - **Grants, Custom Courseware & Formal Verification Consulting**: [sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)
+- **Research Archive & Maintainer ORCID**: [aiXiv Formal Verification Lab](https://github.com/androidpoeple-research-bot/aixiv-research) · [ORCID 0009-0008-2312-6913](https://orcid.org/0009-0008-2312-6913)
 
 [![Qedium sponsors](https://raw.githubusercontent.com/Qedium/.github/main/sponsorkit/sponsors.svg)](https://ko-fi.com/androidpeople)
 
