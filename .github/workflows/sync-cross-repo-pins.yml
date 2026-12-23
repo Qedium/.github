@@ -7,6 +7,7 @@ on:
       - '.github/workflows/auto-merge.yml'
       - '.github/workflows/_reusable-pr-comment.yml'
       - '.github/workflows/ci-refresh-open-prs.yml'
+      - '.github/actions/**'
       - 'scripts/auto-merge-policy.ts'
       - 'scripts/pr-refresh-policy.ts'
       - 'scripts/lib/pr-diff-policy.ts'

@@ -39,6 +39,7 @@ describe('control-plane workflow security & PR-only contracts', () => {
   it('sync-cross-repo-pins.yml never pushes directly to main and watches control-plane policy scripts', () => {
     const content = readWorkflow('sync-cross-repo-pins.yml');
     expect(content).not.toMatch(/git\b[^\n]*\bpush\b[^\n]*\bmain\b/);
+    expect(content).toContain("'.github/actions/**'");
     expect(content).toContain("'scripts/auto-merge-policy.ts'");
     expect(content).toContain("'scripts/pr-refresh-policy.ts'");
     expect(content).toContain("'scripts/lib/pr-diff-policy.ts'");

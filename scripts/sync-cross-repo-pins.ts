@@ -2,11 +2,15 @@
 /**
  * Automated cross-repository SHA pin synchronization for Qedium.
  *
- * Resolves the latest `main` commit SHA of `Qedium/.github` and scans
- * `.github/workflows/*.yml` across `lean-init-ide`, `lean4-wasm`, and
- * `lean-techcore`, plus `workflow-templates/*.yml` in `Qedium/.github`, for:
+ * Resolves the latest commit SHA of `Qedium/.github` touching the watched
+ * control-plane paths (`.github/workflows`, `.github/actions`, `scripts`) and
+ * scans `.github/workflows/*.ya?ml` plus nested `.github/actions/<name>/action.ya?ml`
+ * across `lean-init-ide`, `lean4-wasm`, and `lean-techcore` for:
  *   - `uses: Qedium/.github/.github/(workflows|actions)/...@<40-char-SHA>`
  *   - `control_plane_ref: <40-char-SHA>`
+ *
+ * `Qedium/.github` itself is intentionally excluded to prevent a self-churn
+ * fixed-point loop where sync PRs advance `main` and re-invalidate pins.
  *
  * In `--apply` mode (requiring `QEDIUM_ORG_SYNC_TOKEN` with `Contents`,
  * `Pull requests`, and `Workflows` write permissions), creates or updates a
@@ -23,12 +27,16 @@ import { pathToFileURL } from 'node:url';
 
 export const ORG = 'Qedium';
 export const CONTROL_PLANE_REPO = `${ORG}/.github`;
-export const WORKFLOW_TEMPLATES_DIR = 'workflow-templates';
+export const ACTIONS_DIR = '.github/actions';
+export const CONTROL_PLANE_WATCHED_PATHS: readonly string[] = Object.freeze([
+  '.github/workflows',
+  ACTIONS_DIR,
+  'scripts',
+]);
 export const REPO_SCAN_DIRS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  'lean-init-ide': Object.freeze(['.github/workflows']),
-  'lean4-wasm': Object.freeze(['.github/workflows']),
-  'lean-techcore': Object.freeze(['.github/workflows']),
-  '.github': Object.freeze(['.github/workflows', WORKFLOW_TEMPLATES_DIR]),
+  'lean-init-ide': Object.freeze(['.github/workflows', ACTIONS_DIR]),
+  'lean4-wasm': Object.freeze(['.github/workflows', ACTIONS_DIR]),
+  'lean-techcore': Object.freeze(['.github/workflows', ACTIONS_DIR]),
 });
 export const TARGET_REPOS: readonly string[] = Object.freeze(Object.keys(REPO_SCAN_DIRS));
 export const REPOS_REQUIRING_GATE_LABEL: ReadonlySet<string> = new Set([
@@ -37,7 +45,7 @@ export const REPOS_REQUIRING_GATE_LABEL: ReadonlySet<string> = new Set([
 ]);
 
 export function scanDirsForRepo(repo: string): readonly string[] {
-  return REPO_SCAN_DIRS[repo] ?? ['.github/workflows'];
+  return REPO_SCAN_DIRS[repo] ?? ['.github/workflows', ACTIONS_DIR];
 }
 export const SYNC_BRANCH = 'chore/sync-cross-repo-pins';
 export const PR_TITLE = 'chore(pins): sync Qedium/.github SHA pins to latest main';
@@ -87,7 +95,7 @@ export function buildSyncPrBody(repo: string, targetSha: string, files: readonly
     '<summary>简体中文</summary>',
     '',
     '## 变更摘要',
-    `- 自动将 \`${ORG}/${repo}\` 中引用的 \`${CONTROL_PLANE_REPO}\` 40 位 SHA 锁定同步至最新 \`main\`（\`${shortSha}\`）。`,
+    `- 自动将 \`${ORG}/${repo}\` 中引用的 \`${CONTROL_PLANE_REPO}\` 40 位 SHA 锁定同步至最新控制面提交（\`${shortSha}\`）。`,
     '',
     '变更文件：',
     fileList,
@@ -95,14 +103,14 @@ export function buildSyncPrBody(repo: string, targetSha: string, files: readonly
     '</details>',
     '',
     '## Summary',
-    `- Automatically sync \`${CONTROL_PLANE_REPO}\` 40-char SHA pins in \`${ORG}/${repo}\` to latest \`main\` (\`${targetSha}\`).`,
+    `- Automatically sync \`${CONTROL_PLANE_REPO}\` 40-char SHA pins in \`${ORG}/${repo}\` to the latest control-plane commit (\`${targetSha}\`).`,
     '',
     'Updated files:',
     fileList,
     '',
     '## Verification',
-    `- [x] Confirmed target SHA \`${targetSha}\` is the latest \`main\` HEAD of \`${CONTROL_PLANE_REPO}\`.`,
-    '- [x] Updated only control-plane SHA references under `.github/workflows/*.yml` and `workflow-templates/*.yml`.',
+    `- [x] Confirmed target SHA \`${targetSha}\` is the latest commit on \`${CONTROL_PLANE_REPO}\` touching watched control-plane paths (\`${CONTROL_PLANE_WATCHED_PATHS.join('`, `')}\`).`,
+    '- [x] Updated only control-plane SHA references under `.github/workflows/*.ya?ml` and `.github/actions/*/action.ya?ml`.',
     '',
   ].join('\n');
 }
@@ -117,47 +125,146 @@ function githubHeaders(token: string | undefined): Record<string, string> {
   return headers;
 }
 
+export class GitHubHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, url: string, body: string) {
+    super(`GitHub API ${status} for ${url}: ${body}`);
+    this.name = 'GitHubHttpError';
+    this.status = status;
+  }
+}
+
 async function fetchJson<T>(url: string, token: string | undefined): Promise<T> {
   const res = await fetch(url, { headers: githubHeaders(token) });
   if (!res.ok) {
-    throw new Error(`GitHub API ${res.status} for ${url}: ${await res.text()}`);
+    throw new GitHubHttpError(res.status, url, await res.text());
   }
   return (await res.json()) as T;
 }
 
-async function resolveControlPlaneSha(token: string | undefined): Promise<string> {
-  const data = await fetchJson<{ sha: string }>(
-    `https://api.github.com/repos/${CONTROL_PLANE_REPO}/commits/main`,
-    token,
-  );
-  if (!SHA40_RE.test(data.sha)) {
-    throw new Error(`Unexpected SHA from ${CONTROL_PLANE_REPO}: ${data.sha}`);
-  }
-  return data.sha;
+export interface CommitSummary {
+  readonly sha: string;
+  readonly commit?: {
+    readonly committer?: { readonly date?: string };
+    readonly author?: { readonly date?: string };
+  };
 }
 
-async function scanRemoteDrift(
-  repo: string,
-  targetSha: string,
+export type JsonFetcher = <T>(url: string, token: string | undefined) => Promise<T>;
+
+export async function resolveControlPlaneSha(
   token: string | undefined,
-): Promise<readonly { path: string; replacements: number; previousShas: readonly string[] }[]> {
-  const drifts: { path: string; replacements: number; previousShas: readonly string[] }[] = [];
-  for (const dir of scanDirsForRepo(repo)) {
-    const entries = await fetchJson<{ name: string; path: string; type: string }[]>(
+  fetchImpl: JsonFetcher = fetchJson,
+): Promise<string> {
+  let bestSha = '';
+  let bestTime = -1;
+
+  for (const path of CONTROL_PLANE_WATCHED_PATHS) {
+    const url = `https://api.github.com/repos/${CONTROL_PLANE_REPO}/commits?sha=main&path=${encodeURIComponent(path)}&per_page=1`;
+    const commits = await fetchImpl<readonly CommitSummary[]>(url, token);
+    const latest = commits[0];
+    if (!latest) continue;
+    if (!SHA40_RE.test(latest.sha)) {
+      throw new Error(`Unexpected SHA from ${CONTROL_PLANE_REPO} (${path}): ${latest.sha}`);
+    }
+    const rawDate = latest.commit?.committer?.date ?? latest.commit?.author?.date ?? '';
+    const parsedTime = Date.parse(rawDate);
+    const effectiveTime = Number.isNaN(parsedTime) ? 0 : parsedTime;
+    if (bestSha === '' || effectiveTime > bestTime) {
+      bestSha = latest.sha;
+      bestTime = effectiveTime;
+    }
+  }
+
+  if (!bestSha) {
+    throw new Error(
+      `Could not resolve any commit for ${CONTROL_PLANE_REPO} watched paths: ${CONTROL_PLANE_WATCHED_PATHS.join(', ')}`,
+    );
+  }
+  return bestSha;
+}
+
+interface ContentEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly type: string;
+}
+
+function isWorkflowYaml(name: string): boolean {
+  return /\.ya?ml$/.test(name);
+}
+
+function isActionYaml(name: string): boolean {
+  return /^action\.ya?ml$/.test(name);
+}
+
+async function listRemoteTargetPaths(
+  repo: string,
+  dir: string,
+  token: string | undefined,
+  fetchImpl: JsonFetcher,
+): Promise<string[]> {
+  let entries: ContentEntry[];
+  try {
+    entries = await fetchImpl<ContentEntry[]>(
       `https://api.github.com/repos/${ORG}/${repo}/contents/${dir}`,
       token,
     );
-    for (const entry of entries) {
-      if (entry.type !== 'file' || !/\.ya?ml$/.test(entry.name)) continue;
-      const fileData = await fetchJson<{ content?: string }>(
-        `https://api.github.com/repos/${ORG}/${repo}/contents/${entry.path}`,
+  } catch (err) {
+    if (err instanceof GitHubHttpError && err.status === 404) return [];
+    throw err;
+  }
+
+  const targets: string[] = [];
+  const isActionsRoot = dir === ACTIONS_DIR;
+  for (const entry of entries) {
+    if (entry.type === 'file') {
+      if (isActionsRoot ? isActionYaml(entry.name) : isWorkflowYaml(entry.name)) {
+        targets.push(entry.path);
+      }
+      continue;
+    }
+    if (isActionsRoot && entry.type === 'dir') {
+      let children: ContentEntry[];
+      try {
+        children = await fetchImpl<ContentEntry[]>(
+          `https://api.github.com/repos/${ORG}/${repo}/contents/${entry.path}`,
+          token,
+        );
+      } catch (err) {
+        if (err instanceof GitHubHttpError && err.status === 404) continue;
+        throw err;
+      }
+      for (const child of children) {
+        if (child.type === 'file' && isActionYaml(child.name)) {
+          targets.push(child.path);
+        }
+      }
+    }
+  }
+  return targets;
+}
+
+export async function scanRemoteDrift(
+  repo: string,
+  targetSha: string,
+  token: string | undefined,
+  fetchImpl: JsonFetcher = fetchJson,
+): Promise<readonly { path: string; replacements: number; previousShas: readonly string[] }[]> {
+  const drifts: { path: string; replacements: number; previousShas: readonly string[] }[] = [];
+  for (const dir of scanDirsForRepo(repo)) {
+    const filePaths = await listRemoteTargetPaths(repo, dir, token, fetchImpl);
+    for (const filePath of filePaths) {
+      const fileData = await fetchImpl<{ content?: string }>(
+        `https://api.github.com/repos/${ORG}/${repo}/contents/${filePath}`,
         token,
       );
       const decoded = Buffer.from(fileData.content ?? '', 'base64').toString('utf8');
       const result = replaceControlPlanePins(decoded, targetSha);
       if (result.changed) {
         drifts.push({
-          path: entry.path,
+          path: filePath,
           replacements: result.replacements,
           previousShas: result.previousShas,
         });
@@ -189,6 +296,32 @@ function runCmd(cmd: string, args: readonly string[], cwd: string, env: NodeJS.P
   }).trim();
 }
 
+export function listLocalYamlTargets(repoDir: string, scanDirs: readonly string[]): string[] {
+  const targets: string[] = [];
+  for (const relDir of scanDirs) {
+    const scanDir = join(repoDir, relDir);
+    if (!existsSync(scanDir)) continue;
+    const isActionsRoot = relDir === ACTIONS_DIR;
+    for (const entry of readdirSync(scanDir, { withFileTypes: true })) {
+      if (entry.isFile()) {
+        if (isActionsRoot ? isActionYaml(entry.name) : isWorkflowYaml(entry.name)) {
+          targets.push(`${relDir}/${entry.name}`);
+        }
+        continue;
+      }
+      if (isActionsRoot && entry.isDirectory()) {
+        const nestedDir = join(scanDir, entry.name);
+        for (const child of readdirSync(nestedDir, { withFileTypes: true })) {
+          if (child.isFile() && isActionYaml(child.name)) {
+            targets.push(`${relDir}/${entry.name}/${child.name}`);
+          }
+        }
+      }
+    }
+  }
+  return targets;
+}
+
 function applyRepoSync(repo: string, targetSha: string, syncToken: string): void {
   const fullRepo = `${ORG}/${repo}`;
   const workRoot = mkdtempSync(join(tmpdir(), `qedium-pin-${repo}-`));
@@ -208,18 +341,13 @@ function applyRepoSync(repo: string, targetSha: string, syncToken: string): void
     runCmd('git', ['checkout', '-B', SYNC_BRANCH], repoDir, env);
 
     const updatedFiles: string[] = [];
-    for (const relDir of scanDirsForRepo(repo)) {
-      const scanDir = join(repoDir, relDir);
-      if (!existsSync(scanDir)) continue;
-      for (const file of readdirSync(scanDir)) {
-        if (!/\.ya?ml$/.test(file)) continue;
-        const fullPath = join(scanDir, file);
-        const original = readFileSync(fullPath, 'utf8');
-        const result = replaceControlPlanePins(original, targetSha);
-        if (result.changed) {
-          writeFileSync(fullPath, result.content, 'utf8');
-          updatedFiles.push(`${relDir}/${file}`);
-        }
+    for (const relPath of listLocalYamlTargets(repoDir, scanDirsForRepo(repo))) {
+      const fullPath = join(repoDir, relPath);
+      const original = readFileSync(fullPath, 'utf8');
+      const result = replaceControlPlanePins(original, targetSha);
+      if (result.changed) {
+        writeFileSync(fullPath, result.content, 'utf8');
+        updatedFiles.push(relPath);
       }
     }
 
@@ -288,7 +416,7 @@ async function main(): Promise<void> {
   const syncToken = process.env.QEDIUM_ORG_SYNC_TOKEN;
   const targetSha = await resolveControlPlaneSha(readToken);
 
-  console.log(`Target ${CONTROL_PLANE_REPO}@main SHA: \`${targetSha}\`\n`);
+  console.log(`Target ${CONTROL_PLANE_REPO} control-plane SHA: \`${targetSha}\`\n`);
 
   const driftedRepos: string[] = [];
   for (const repo of TARGET_REPOS) {
