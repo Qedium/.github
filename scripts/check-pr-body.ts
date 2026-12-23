@@ -122,16 +122,16 @@ export function evaluatePrBody(options: {
   }
 
   const rawBody = options.body ?? '';
+  const stripped = stripHtmlComments(rawBody);
   const errors: string[] = [];
 
   for (const placeholder of TEMPLATE_PLACEHOLDERS) {
-    if (rawBody.includes(placeholder)) {
+    if (stripped.includes(placeholder)) {
       errors.push(`PR 描述仍残留未填写的默认模板占位文字：「${placeholder}」`);
       break;
     }
   }
 
-  const stripped = stripHtmlComments(rawBody);
   if (countNonWhitespace(stripped) < 15) {
     errors.push('PR 描述不能为空（去掉注释后至少需要 15 个非空白字符说明改动原因与内容）。');
   }

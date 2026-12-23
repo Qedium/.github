@@ -55,13 +55,18 @@ jobs:
           fi
 
           pr_json="$(gh pr view "$PR_NUMBER" --repo "$REPO" \
-            --json headRefName,baseRefName,isCrossRepository,isDraft,autoMergeRequest,labels,body)"
+            --json headRefName,baseRefName,isCrossRepository,isDraft,autoMergeRequest,labels,body,author)"
 
-          changed_files_raw="$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename')"
-          changed_files_json="$(CHANGED_RAW="$changed_files_raw" node -e '
-            const raw = process.env.CHANGED_RAW || "";
-            const files = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-            console.log(JSON.stringify(files));
+          files_raw="$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | {filename, status}')"
+          changed_files_json="$(printf '%s\n' "$files_raw" | node -e '
+            const fs = require("node:fs");
+            const lines = fs.readFileSync(0, "utf8").split(/\r?\n/).filter(Boolean);
+            console.log(JSON.stringify(lines.map((l) => JSON.parse(l).filename)));
+          ')"
+          deleted_files_json="$(printf '%s\n' "$files_raw" | node -e '
+            const fs = require("node:fs");
+            const lines = fs.readFileSync(0, "utf8").split(/\r?\n/).filter(Boolean);
+            console.log(JSON.stringify(lines.map((l) => JSON.parse(l)).filter((f) => f.status === "removed").map((f) => f.filename)));
           ')"
 
           PR_BODY="$(printf '%s' "$pr_json" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).body ?? "");')"
@@ -80,8 +85,14 @@ jobs:
                 const issue = JSON.parse(raw);
                 if (issue.pull_request) continue;
                 out.push({ number: n, labels: (issue.labels || []).map((l) => l.name) });
-              } catch {
-                // Skip inaccessible or deleted issue references
+              } catch (err) {
+                const errText = [err && err.stderr, err && err.stdout, err && err.message].filter(Boolean).join("\n");
+                if (/\b404\b|\bNot Found\b/i.test(errText)) {
+                  // Skip deleted or non-existent issue references
+                  continue;
+                }
+                console.error("Failed to fetch closing issue #" + n + " (failing closed): " + errText.trim());
+                out.push({ number: n, labels: ["status:blocked"] });
               }
             }
             console.log(JSON.stringify(out));
@@ -105,41 +116,55 @@ jobs:
             console.log(JSON.stringify(out));
           ')"
 
+          head_ref="$(printf '%s' "$pr_json" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).headRefName ?? "");')"
+          pin_sync_diff_only="false"
           test_diff_file="$(mktemp)"
           trap 'rm -f "$test_diff_file"' EXIT
+          needs_test_diff="false"
           if CHANGED="$changed_files_json" node -e '
             const files = JSON.parse(process.env.CHANGED || "[]");
             process.exit(files.some((f) => /\.test\.(?:ts|mjs|js)$/.test(String(f).trim())) ? 0 : 1);
           '; then
-            gh pr diff "$PR_NUMBER" --repo "$REPO" | node -e '
-              const fs = require("node:fs");
-              const diff = fs.readFileSync(0, "utf8");
-              const testRe = /\.test\.(?:ts|mjs|js)$/;
-              const headerRe = /^diff --git a\/(.+?) b\/(.+)$/;
-              const out = [];
-              let include = false;
-              for (const line of diff.split(/\r?\n/)) {
-                const m = headerRe.exec(line);
-                if (m) {
-                  include = testRe.test(m[1]) || testRe.test(m[2]);
+            needs_test_diff="true"
+          fi
+          if [ "$needs_test_diff" = "true" ] || [ "$head_ref" = "chore/sync-cross-repo-pins" ]; then
+            pr_diff="$(gh pr diff "$PR_NUMBER" --repo "$REPO")"
+            if [ "$needs_test_diff" = "true" ]; then
+              printf '%s' "$pr_diff" | node -e '
+                const fs = require("node:fs");
+                const diff = fs.readFileSync(0, "utf8");
+                const testRe = /\.test\.(?:ts|mjs|js)$/;
+                const headerRe = /^diff --git a\/(.+?) b\/(.+)$/;
+                const out = [];
+                let include = false;
+                for (const line of diff.split(/\r?\n/)) {
+                  const m = headerRe.exec(line);
+                  if (m) {
+                    include = testRe.test(m[1]) || testRe.test(m[2]);
+                  }
+                  if (include) out.push(line);
                 }
-                if (include) out.push(line);
-              }
-              process.stdout.write(out.join("\n"));
-            ' > "$test_diff_file"
+                process.stdout.write(out.join("\n"));
+              ' > "$test_diff_file"
+            fi
+            if [ "$head_ref" = "chore/sync-cross-repo-pins" ]; then
+              pin_sync_diff_only="$(PIN_SYNC_DIFF="$pr_diff" node scripts/auto-merge-policy.ts --is-pin-sync-diff)"
+            fi
           fi
 
-          AUTO_MERGE_INPUT_JSON="$(PR_JSON="$pr_json" LINKED="$linked_json" BLOCKING="$blocking_json" CHANGED="$changed_files_json" TEST_DIFF_FILE="$test_diff_file" node -e '
+          AUTO_MERGE_INPUT_JSON="$(PR_JSON="$pr_json" LINKED="$linked_json" BLOCKING="$blocking_json" CHANGED="$changed_files_json" DELETED="$deleted_files_json" TEST_DIFF_FILE="$test_diff_file" PIN_SYNC_DIFF_ONLY="$pin_sync_diff_only" node -e '
             const fs = require("node:fs");
             const pr = JSON.parse(process.env.PR_JSON);
             const linkedIssues = JSON.parse(process.env.LINKED || "[]");
             const blockingRefs = JSON.parse(process.env.BLOCKING || "[]");
             const changedFiles = JSON.parse(process.env.CHANGED || "[]");
+            const deletedFiles = JSON.parse(process.env.DELETED || "[]");
             const diffPath = process.env.TEST_DIFF_FILE || "";
             const testDiff = diffPath && fs.existsSync(diffPath) ? fs.readFileSync(diffPath, "utf8") : "";
             console.log(JSON.stringify({
               headRefName: pr.headRefName || "",
               baseRefName: pr.baseRefName || "",
+              prAuthor: (pr.author && pr.author.login) || "",
               isCrossRepository: Boolean(pr.isCrossRepository),
               isDraft: Boolean(pr.isDraft),
               autoMergeEnabled: Boolean(pr.autoMergeRequest),
@@ -147,6 +172,8 @@ jobs:
               linkedIssues,
               blockingRefs,
               changedFiles,
+              deletedFiles,
+              pinSyncDiffOnly: process.env.PIN_SYNC_DIFF_ONLY === "true",
               testDiff,
               controlPlaneSafeOnly: true,
               requireReadyIssue: false,

@@ -38,6 +38,18 @@ export const READY_ISSUE_EXEMPT_BRANCHES: ReadonlySet<string> = new Set([
   'chore/sync-cross-repo-pins',
 ]);
 
+export const PIN_SYNC_ALLOWED_AUTHORS: ReadonlySet<string> = new Set([
+  'github-actions[bot]',
+  'qedium-bot',
+  'miaodx',
+]);
+
+export const PIN_SYNC_ALLOWED_FILE_PATTERNS: readonly RegExp[] = [
+  /^\.github\/workflows\/[^/]+\.ya?ml$/,
+  /^\.github\/actions\/[^/]+\/action\.ya?ml$/,
+  /^workflow-templates\/[^/]+\.ya?ml$/,
+];
+
 export const PIN_SYNC_EXEMPT_PR_LABELS: ReadonlySet<string> = new Set([
   'review:deep',
   'impact:tcb',
@@ -87,6 +99,7 @@ export interface AutoMergeInput {
   readonly headRefName: string;
   readonly baseRefName?: string;
   readonly defaultBranch?: string;
+  readonly prAuthor?: string;
   readonly isCrossRepository: boolean;
   readonly isDraft: boolean;
   readonly autoMergeEnabled: boolean;
@@ -98,6 +111,8 @@ export interface AutoMergeInput {
   readonly changedFiles?: readonly string[];
   readonly deletedFiles?: readonly string[];
   readonly controlPlaneSafeOnly?: boolean;
+  readonly pinSyncDiffOnly?: boolean;
+  readonly pinSyncDiff?: string;
   readonly testDiff?: string;
   readonly protectedTestPatterns?: readonly string[];
   readonly protectedTestDiff?: string;
@@ -220,6 +235,56 @@ export function parsePatternList(raw: string): string[] {
     .split(/[\r\n,]+/)
     .map((entry) => entry.trim())
     .filter(Boolean);
+}
+
+const PIN_SYNC_DIFF_LINE_RE =
+  /^[ \t]*(?:-\s*)?(?:uses:\s*[^\s@#]+@[0-9a-f]{40}|control_plane_ref:\s*['"]?[0-9a-f]{40}['"]?)(?:\s+#.*)?$/;
+
+export function isPinSyncAllowedFile(filePath: string): boolean {
+  const raw = String(filePath ?? '').trim();
+  if (!raw || raw.startsWith('/') || raw.startsWith('\\')) return false;
+  const normalized = raw.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+  if (!normalized) return false;
+  const segments = normalized.split('/');
+  if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) return false;
+  return PIN_SYNC_ALLOWED_FILE_PATTERNS.some((re) => re.test(normalized));
+}
+
+export function isPinSyncOnlyDiff(diffText: string): boolean {
+  if (!diffText || !diffText.trim()) return false;
+  const lines = diffText.split(/\r?\n/);
+  let changedLines = 0;
+
+  for (const line of lines) {
+    if (line.startsWith('diff --git ')) {
+      const headerMatch = DIFF_GIT_HEADER_RE.exec(line);
+      if (!headerMatch) return false;
+      const aPath = headerMatch[1] ?? '';
+      const bPath = headerMatch[2] ?? '';
+      if (!isPinSyncAllowedFile(aPath) || !isPinSyncAllowedFile(bPath)) return false;
+      continue;
+    }
+    if (
+      line.startsWith('--- ') ||
+      line.startsWith('+++ ') ||
+      line.startsWith('index ') ||
+      line.startsWith('@@')
+    ) {
+      continue;
+    }
+    if (line.startsWith('deleted file mode ') || line.startsWith('new file mode ')) {
+      return false;
+    }
+    if (line.startsWith('+') || line.startsWith('-')) {
+      changedLines++;
+      const content = line.slice(1);
+      if (!PIN_SYNC_DIFF_LINE_RE.test(content)) {
+        return false;
+      }
+    }
+  }
+
+  return changedLines > 0;
 }
 
 function normalizeRepoPath(filePath: string): string {
@@ -450,7 +515,21 @@ function checkEligibility(input: AutoMergeInput): {
   const baseRef = input.baseRefName?.trim();
   const defaultBranch = input.defaultBranch?.trim() || 'main';
   const targetsDefaultBranch = baseRef === undefined || baseRef === defaultBranch;
-  const isReadyIssueExemptBranch = READY_ISSUE_EXEMPT_BRANCHES.has(headRef) && targetsDefaultBranch;
+  const authorAllowedForPinSync =
+    input.prAuthor !== undefined && PIN_SYNC_ALLOWED_AUTHORS.has(normalize(input.prAuthor));
+  const pinSyncFilesAllowed =
+    input.changedFiles !== undefined &&
+    input.changedFiles.length > 0 &&
+    input.changedFiles.every(isPinSyncAllowedFile);
+  const pinSyncDiffVerified =
+    input.pinSyncDiffOnly === true ||
+    (input.pinSyncDiff !== undefined && isPinSyncOnlyDiff(input.pinSyncDiff));
+  const isReadyIssueExemptBranch =
+    READY_ISSUE_EXEMPT_BRANCHES.has(headRef) &&
+    targetsDefaultBranch &&
+    authorAllowedForPinSync &&
+    pinSyncFilesAllowed &&
+    pinSyncDiffVerified;
 
   const prLabelSet = new Set(input.prLabels.map(normalize));
   const blockers: string[] = [];
@@ -498,9 +577,7 @@ function checkEligibility(input: AutoMergeInput): {
   }
 
   const hasProtectedTestOverride =
-    isReadyIssueExemptBranch ||
-    prLabelSet.has(ALLOW_GATE_EDIT_LABEL) ||
-    prLabelSet.has(FAST_TRACK_LABEL);
+    isReadyIssueExemptBranch || prLabelSet.has(ALLOW_GATE_EDIT_LABEL);
   if (!hasProtectedTestOverride && (input.changedFiles?.length || input.deletedFiles?.length)) {
     const protectedBlockers = evaluateProtectedTestGuard({
       changedFiles: input.changedFiles ?? [],
@@ -599,6 +676,11 @@ if (isDirectRun) {
         : DEFAULT_PROTECTED_TEST_PATTERNS;
     const matched = files.some((file) => matchesProtectedTestPattern(file, patterns));
     console.log(matched ? 'true' : 'false');
+    process.exit(0);
+  }
+  if (process.argv.includes('--is-pin-sync-diff')) {
+    const diff = process.env.PIN_SYNC_DIFF ?? '';
+    console.log(isPinSyncOnlyDiff(diff) ? 'true' : 'false');
     process.exit(0);
   }
   const decision = evaluateAutoMerge(readStdinJson());

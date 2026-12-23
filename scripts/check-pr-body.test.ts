@@ -64,7 +64,41 @@ describe('evaluatePrBody', () => {
       author: 'alice',
     });
     expect(placeholder.ok).toBe(false);
-    expect(placeholder.errors.some((e) => e.includes('占位文字'))).toBe(true);
+    expect(placeholder.errors.some((e) => e.includes('占位文字'))).toBe(false);
+
+    const visiblePlaceholder = evaluatePrBody({
+      body: [
+        '<details><summary>简体中文</summary>修复工作流权限。</details>',
+        '',
+        '## Summary',
+        '',
+        'Describe what changed, why it matters, and any user-visible or org-wide impact in English.',
+        '',
+        '- [x] `pnpm test`',
+      ].join('\n'),
+      author: 'alice',
+    });
+    expect(visiblePlaceholder.ok).toBe(false);
+    expect(visiblePlaceholder.errors.some((e) => e.includes('占位文字'))).toBe(true);
+
+    const commentedPlaceholderWithValidBody = evaluatePrBody({
+      body: [
+        '<details>',
+        '<summary>简体中文</summary>',
+        '<!-- 用简体中文简述改了什么、为什么改 -->',
+        '修复 HTML 注释内占位符误报问题。',
+        '</details>',
+        '',
+        '## Summary',
+        '<!-- Describe what changed, why it matters, and any user-visible or org-wide impact in English. -->',
+        'Strip HTML comments before scanning for untouched template placeholder strings.',
+        '',
+        '## Verification',
+        '- [x] `pnpm test`',
+      ].join('\n'),
+      author: 'alice',
+    });
+    expect(commentedPlaceholderWithValidBody).toEqual({ ok: true, errors: [] });
 
     const unchecked = evaluatePrBody({
       body: '<details><summary>简体中文</summary>修复工作流权限。</details>\n\n## Summary\n\nFix workflow permissions.\n\n- [ ] `pnpm test`',
