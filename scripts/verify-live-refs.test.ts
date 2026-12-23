@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  REMOTE_AUDIT_DOCS,
   evaluateLiveAudit,
   extractGitHubRefs,
   validateBilingualDiscussionBody,
@@ -152,5 +153,15 @@ describe('validateBilingualDiscussionBody', () => {
       body: '<details><summary>简体中文</summary>欢迎参与社区多语言翻译认领与审校工作！</details>',
     });
     expect(missingEn.some((e) => e.includes('完整英文正文'))).toBe(true);
+  });
+});
+
+describe('REMOTE_AUDIT_DOCS', () => {
+  it('includes Qedium/lean-techcore README.md', () => {
+    expect(REMOTE_AUDIT_DOCS).toContainEqual({
+      repo: 'lean-techcore',
+      ref: 'main',
+      path: 'README.md',
+    });
   });
 });

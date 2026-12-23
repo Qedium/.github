@@ -59,6 +59,7 @@ describe('filterOrgRepos & discoverOrgRepos', () => {
       'lean4-wasm',
       'lean-techcore',
     ]);
+    expect(DEFAULT_REPOS).toContain('lean-techcore');
     await expect(discoverOrgRepos(true)).resolves.toEqual([...DEFAULT_REPOS]);
   });
 });

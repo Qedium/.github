@@ -29,7 +29,7 @@ import process from 'node:process';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const ORG = 'Qedium';
-export const DEFAULT_REPOS = ['lean-init-ide', 'lean4-wasm'] as const;
+export const DEFAULT_REPOS = ['lean-init-ide', 'lean4-wasm', 'lean-techcore'] as const;
 export const EXCLUDED_ORG_REPOS = new Set<string>(['.github']);
 export const DISCUSSION_REPO = 'lean-init-ide' as const;
 export const LABELS = ['help wanted', 'i18n'] as const;
