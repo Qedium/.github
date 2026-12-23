@@ -2,7 +2,7 @@
 
 > **[English](https://github.com/Qedium)** | **简体中文**
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25445877.svg)](https://doi.org/10.5281/zenodo.25445877)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25445877.svg)](https://doi.org/10.5281/zenodo.25445877) [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--2312--6913-A6CE39?style=flat-square&logo=orcid&logoColor=white)](https://orcid.org/0009-0008-2312-6913)
 
 **通过零安装形式化验证，推动数学平权。**  
 Qedium 打造 100% 浏览器本地运行的 Lean 4.36.0 WebAssembly 真编译器、完整 LSP 语言服务与交互式证明课程——无需配置本地工具链、无需云端排队，打开网页即可写下由机器严格验证的数学证明。
@@ -63,6 +63,7 @@ _本区块由 Qedium 各公开仓库 Discussions 与 Issues 自动刷新；问�
 
 - **开源赞助**：[Ko-fi（USD / PayPal）](https://ko-fi.com/androidpeople) · [爱发电（Afdian / CNY）](https://ifdian.net/a/androidpeople)
 - **科研资助、定制教学沙盒与形式化验证咨询**：[sumingkai1@outlook.com](mailto:sumingkai1@outlook.com)
+- **研究归档与维护者 ORCID**：[aiXiv 形式化验证研究归档仓](https://github.com/androidpoeple-research-bot/aixiv-research) · [ORCID 0009-0008-2312-6913](https://orcid.org/0009-0008-2312-6913)
 
 [![赞助者墙](https://raw.githubusercontent.com/Qedium/.github/main/sponsorkit/sponsors.svg)](https://ifdian.net/a/androidpeople)
 
