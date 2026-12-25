@@ -36,17 +36,14 @@ describe('control-plane workflow security & PR-only contracts', () => {
     expect(content).not.toMatch(/git\b[^\n]*\bpush\b[^\n]*\borigin\s+main\b/);
   });
 
-  it('sync-cross-repo-pins.yml never pushes directly to main and watches control-plane policy scripts', () => {
+  it('sync-cross-repo-pins.yml never pushes directly to main and runs on fixed nightly schedule', () => {
     const content = readWorkflow('sync-cross-repo-pins.yml');
     expect(content).not.toMatch(/git\b[^\n]*\bpush\b[^\n]*\bmain\b/);
-    expect(content).toContain("'.github/workflows/_reusable-domino-leaf-batch.yml'");
-    expect(content).toContain("'.github/actions/**'");
-    expect(content).toContain("'scripts/auto-merge-policy.ts'");
-    expect(content).toContain("'scripts/domino-leaf-batch.ts'");
-    expect(content).toContain("'scripts/pr-refresh-policy.ts'");
-    expect(content).toContain("'scripts/upsert-pr-summary.ts'");
-    expect(content).toContain("'scripts/lib/org-label-catalog.ts'");
-    expect(content).toContain("'scripts/lib/pr-diff-policy.ts'");
+    expect(content).toContain("cron: '0 19 * * *'");
+    expect(content).toContain('workflow_dispatch:');
+    expect(content).not.toContain('repository_dispatch:');
+    expect(content).not.toMatch(/^\s{2}push:/m);
+    expect(content).not.toContain('17 */6 * * *');
   });
 
   it('ci.yml runs zizmor workflow security audit via SHA-pinned setup-uv', () => {
@@ -144,6 +141,24 @@ describe('control-plane workflow security & PR-only contracts', () => {
     expect(usesLines.length).toBeGreaterThan(0);
     for (const target of usesLines) {
       if (target.startsWith('./')) continue;
+      expect(target).toMatch(/^[^@]+@[0-9a-f]{40}$/);
+    }
+  });
+
+  it('pr-governance composite action pins actions to 40-char SHAs and invokes central org governance scripts', () => {
+    const content = readFileSync(
+      join(process.cwd(), '.github', 'actions', 'pr-governance', 'action.yml'),
+      'utf8',
+    );
+    expect(content).toContain("using: 'composite'");
+    expect(content).toContain('scripts/check-pr-body.ts');
+    expect(content).toContain('scripts/check-actions-runtime.ts');
+    expect(content).toContain('scripts/check-anti-tamper.ts');
+    expect(content).toContain('scripts/pr-refresh-policy.ts');
+    expect(content).toContain('--check-freshness');
+    const usesLines = [...content.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map((m) => m[1] ?? '');
+    expect(usesLines.length).toBeGreaterThan(0);
+    for (const target of usesLines) {
       expect(target).toMatch(/^[^@]+@[0-9a-f]{40}$/);
     }
   });

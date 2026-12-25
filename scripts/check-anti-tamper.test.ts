@@ -1,0 +1,140 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  evaluateAntiTamper,
+  isProtectedGatePath,
+  loadAntiTamperConfig,
+  parseCliArgs,
+  parseLabels,
+} from './check-anti-tamper.ts';
+
+describe('isProtectedGatePath', () => {
+  it('protects default workflow/action prefixes and core configs while allowing ordinary test files', () => {
+    expect(isProtectedGatePath('.github/workflows/ci.yml')).toBe(true);
+    expect(isProtectedGatePath('.github/actions/pr-governance/action.yml')).toBe(true);
+    expect(isProtectedGatePath('AGENTS.md')).toBe(true);
+    expect(isProtectedGatePath('tsconfig.json')).toBe(true);
+    expect(isProtectedGatePath('src/index.ts')).toBe(false);
+    expect(isProtectedGatePath('.github/workflows/helper.test.ts')).toBe(false);
+  });
+
+  it('gives explicit exact entries priority over the *.test.* exemption', () => {
+    const config = loadAntiTamperConfig({
+      protectedPaths: 'scripts/guard.test.ts,scripts/security/',
+    });
+    expect(isProtectedGatePath('scripts/guard.test.ts', config)).toBe(true);
+    expect(isProtectedGatePath('scripts/security/check.ts', config)).toBe(true);
+    expect(isProtectedGatePath('scripts/security/check.test.ts', config)).toBe(false);
+  });
+});
+
+describe('evaluateAntiTamper', () => {
+  it('blocks pull_request modifying protected files unless allow-gate-edit label is present', () => {
+    const blocked = evaluateAntiTamper({
+      changedPaths: ['src/app.ts', '.github/workflows/ci.yml'],
+      labels: ['enhancement'],
+      eventName: 'pull_request',
+    });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.bypassed).toBe(false);
+    expect(blocked.protectedHits).toEqual(['.github/workflows/ci.yml']);
+    expect(blocked.reason).toContain('allow-gate-edit');
+
+    const allowed = evaluateAntiTamper({
+      changedPaths: ['.github/workflows/ci.yml'],
+      labels: ['ALLOW-GATE-EDIT'],
+      eventName: 'pull_request',
+    });
+    expect(allowed.ok).toBe(true);
+    expect(allowed.bypassed).toBe(true);
+    expect(allowed.bypassReason).toBe('allow-gate-edit');
+  });
+
+  it('allows non-pull_request events and configured bot exemptions', () => {
+    const nonPr = evaluateAntiTamper({
+      changedPaths: ['.github/workflows/ci.yml'],
+      eventName: 'push',
+    });
+    expect(nonPr.ok).toBe(true);
+    expect(nonPr.bypassed).toBe(false);
+
+    const root = mkdtempSync(join(tmpdir(), 'qedium-anti-tamper-'));
+    try {
+      const configPath = join(root, 'anti-tamper.json');
+      writeFileSync(
+        configPath,
+        JSON.stringify({
+          exact: ['config/perf-baseline.json'],
+          prefixes: ['scripts/e2e/'],
+          regexes: ['^scripts/verify-[^/]+\\.ts$'],
+          botExemptions: [
+            {
+              author: 'github-actions[bot]',
+              branch: 'chore/perf-baseline-sync',
+              paths: ['config/perf-baseline.json'],
+              reason: 'perf-baseline-bot',
+            },
+          ],
+        }),
+      );
+      const config = loadAntiTamperConfig({ configFile: configPath });
+
+      expect(isProtectedGatePath('scripts/verify-docs.ts', config)).toBe(true);
+      expect(isProtectedGatePath('scripts/e2e/smoke.mjs', config)).toBe(true);
+
+      const botOk = evaluateAntiTamper({
+        changedPaths: ['config/perf-baseline.json'],
+        eventName: 'pull_request',
+        author: 'github-actions[bot]',
+        headRef: 'chore/perf-baseline-sync',
+        config,
+      });
+      expect(botOk.ok).toBe(true);
+      expect(botOk.bypassed).toBe(true);
+      expect(botOk.bypassReason).toBe('perf-baseline-bot');
+
+      const botBlockedOtherFile = evaluateAntiTamper({
+        changedPaths: ['config/perf-baseline.json', '.github/workflows/ci.yml'],
+        eventName: 'pull_request',
+        author: 'github-actions[bot]',
+        headRef: 'chore/perf-baseline-sync',
+        config,
+      });
+      expect(botBlockedOtherFile.ok).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('parseLabels and parseCliArgs', () => {
+  it('parses label string and object arrays', () => {
+    expect(parseLabels('["allow-gate-edit", {"name": "ci"}]')).toEqual(['allow-gate-edit', 'ci']);
+    expect(parseLabels('')).toEqual([]);
+    expect(() => parseLabels('{}')).toThrow(/JSON array/);
+  });
+
+  it('parses all supported CLI flags', () => {
+    const args = parseCliArgs([
+      '--base',
+      'origin/main',
+      '--repo',
+      '.',
+      '--protected-paths',
+      'config/a.json,scripts/ci/',
+      '--labels-json',
+      '["allow-gate-edit"]',
+      '--author',
+      'alice',
+      '--head-ref',
+      'feat/demo',
+    ]);
+    expect(args.base).toBe('origin/main');
+    expect(args.protectedPaths).toBe('config/a.json,scripts/ci/');
+    expect(args.labelsJson).toBe('["allow-gate-edit"]');
+    expect(args.author).toBe('alice');
+    expect(args.headRef).toBe('feat/demo');
+  });
+});
