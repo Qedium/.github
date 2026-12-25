@@ -1,25 +1,9 @@
 name: Sync Cross-Repo SHA Pins
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/auto-merge.yml'
-      - '.github/workflows/_reusable-pr-comment.yml'
-      - '.github/workflows/_reusable-domino-leaf-batch.yml'
-      - '.github/workflows/ci-refresh-open-prs.yml'
-      - '.github/actions/**'
-      - 'scripts/auto-merge-policy.ts'
-      - 'scripts/domino-leaf-batch.ts'
-      - 'scripts/pr-refresh-policy.ts'
-      - 'scripts/upsert-pr-summary.ts'
-      - 'scripts/lib/org-label-catalog.ts'
-      - 'scripts/lib/pr-diff-policy.ts'
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '0 19 * * *'
   workflow_dispatch:
-  repository_dispatch:
-    types: [pin-sync]
 
 permissions:
   contents: read

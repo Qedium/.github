@@ -1,0 +1,126 @@
+name: 'PR Governance Gate'
+description: '统一执行 Qedium 组织级 PR 治理门禁（PR 描述双语、Actions SHA 锁定与供应链卫生、防篡改与可选新鲜度检查）。'
+
+inputs:
+  node-version:
+    description: 'Node.js 版本（默认 26，需 >=24 以原生执行 TypeScript）'
+    required: false
+    default: '26'
+  setup-node:
+    description: '是否在 action 内安装 Node.js'
+    required: false
+    default: 'true'
+  check-pr-body:
+    description: '是否运行 scripts/check-pr-body.ts 双语与防摆设门禁'
+    required: false
+    default: 'true'
+  check-actions-runtime:
+    description: '是否运行 scripts/check-actions-runtime.ts 全 SHA 锁定与供应链卫生门禁'
+    required: false
+    default: 'true'
+  skip-pin-check:
+    description: '是否跳过上游 tag 反查（等价 SKIP_PIN_CHECK=1）'
+    required: false
+    default: 'false'
+  check-anti-tamper:
+    description: '是否运行 scripts/check-anti-tamper.ts 防篡改门禁'
+    required: false
+    default: 'false'
+  anti-tamper-protected-paths:
+    description: '额外的受保护路径/前缀（逗号分隔，目录前缀以 / 结尾）'
+    required: false
+    default: ''
+  anti-tamper-config:
+    description: '防篡改配置文件路径（JSON 或纯文本，相对调用方仓库根）'
+    required: false
+    default: ''
+  anti-tamper-base:
+    description: '防篡改 diff 基准提交 SHA（留空则使用 github.event.pull_request.base.sha）'
+    required: false
+    default: ''
+  check-freshness:
+    description: '是否运行 scripts/pr-refresh-policy.ts --check-freshness 检查分支新鲜度'
+    required: false
+    default: 'false'
+  freshness-base:
+    description: '新鲜度检查基准引用（默认 origin/main）'
+    required: false
+    default: 'origin/main'
+  freshness-head:
+    description: '新鲜度检查目标引用（默认 HEAD）'
+    required: false
+    default: 'HEAD'
+  pr-body:
+    description: 'PR 正文内容'
+    required: false
+    default: ${{ github.event.pull_request.body }}
+  pr-author:
+    description: 'PR 作者登录名'
+    required: false
+    default: ${{ github.event.pull_request.user.login }}
+  pr-labels-json:
+    description: 'PR 标签名称 JSON 数组'
+    required: false
+    default: ${{ toJson(github.event.pull_request.labels.*.name) }}
+  pr-head-ref:
+    description: 'PR head 分支名'
+    required: false
+    default: ${{ github.event.pull_request.head.ref }}
+  event-name:
+    description: '触发事件名'
+    required: false
+    default: ${{ github.event_name }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Node.js
+      if: inputs.setup-node == 'true'
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: 'PR 描述双语与防摆设门禁（PR Body）'
+      if: inputs.check-pr-body == 'true' && inputs.event-name == 'pull_request'
+      shell: bash
+      env:
+        PR_BODY: ${{ inputs.pr-body }}
+        PR_AUTHOR: ${{ inputs.pr-author }}
+        PR_LABELS_JSON: ${{ inputs.pr-labels-json }}
+      run: node "${{ github.action_path }}/../../../scripts/check-pr-body.ts"
+
+    - name: 'Actions 运行时与 SHA 锁定门禁（Actions Runtime）'
+      if: inputs.check-actions-runtime == 'true'
+      shell: bash
+      env:
+        SKIP_PIN_CHECK: ${{ inputs.skip-pin-check == 'true' && '1' || '' }}
+      run: node "${{ github.action_path }}/../../../scripts/check-actions-runtime.ts" --root "${{ github.workspace }}"
+
+    - name: 'CI 防篡改门禁（Anti-Tamper）'
+      if: inputs.check-anti-tamper == 'true' && inputs.event-name == 'pull_request'
+      shell: bash
+      env:
+        GITHUB_EVENT_NAME: ${{ inputs.event-name }}
+        PR_LABELS_JSON: ${{ inputs.pr-labels-json }}
+        PR_AUTHOR: ${{ inputs.pr-author }}
+        PR_HEAD_REF: ${{ inputs.pr-head-ref }}
+        AT_BASE: ${{ inputs.anti-tamper-base || github.event.pull_request.base.sha }}
+        AT_PROTECTED_PATHS: ${{ inputs.anti-tamper-protected-paths }}
+        AT_CONFIG: ${{ inputs.anti-tamper-config }}
+      run: |
+        args=(--repo "${{ github.workspace }}" --base "$AT_BASE")
+        if [ -n "$AT_PROTECTED_PATHS" ]; then
+          args+=(--protected-paths "$AT_PROTECTED_PATHS")
+        fi
+        if [ -n "$AT_CONFIG" ]; then
+          args+=(--config "$AT_CONFIG")
+        fi
+        node "${{ github.action_path }}/../../../scripts/check-anti-tamper.ts" "${args[@]}"
+
+    - name: '分支新鲜度门禁（PR Freshness）'
+      if: inputs.check-freshness == 'true' && inputs.event-name == 'pull_request'
+      shell: bash
+      env:
+        FRESHNESS_BASE: ${{ inputs.freshness-base }}
+        FRESHNESS_HEAD: ${{ inputs.freshness-head }}
+      run: node "${{ github.action_path }}/../../../scripts/pr-refresh-policy.ts" --check-freshness --base "$FRESHNESS_BASE" --head "$FRESHNESS_HEAD"
