@@ -238,9 +238,46 @@ describe('evaluateAutoMerge', () => {
     expect(res.blockers).toContain('issue-#32:human:architecture');
   });
 
+  it('allows night/ branches while keeping exp/ blocked', () => {
+    const night = evaluateAutoMerge({
+      ...base,
+      headRefName: 'night/2026-12-25-small-fix',
+      linkedIssues: [],
+    });
+    expect(night).toEqual({
+      action: 'enable',
+      enable: true,
+      reason: 'eligible',
+      blockers: [],
+    });
+
+    const exp = evaluateAutoMerge({
+      ...base,
+      headRefName: 'exp/prototype',
+      linkedIssues: [],
+    });
+    expect(exp.action).toBe('noop');
+    expect(exp.enable).toBe(false);
+    expect(exp.reason).toBe('branch-not-allowlisted:exp/prototype');
+  });
+
+  it('allows PRs without agent:ready issue by default (lane-routing label only)', () => {
+    const res = evaluateAutoMerge({
+      ...base,
+      linkedIssues: [{ number: 100, labels: ['bug'] }],
+    });
+    expect(res).toEqual({
+      action: 'enable',
+      enable: true,
+      reason: 'eligible',
+      blockers: [],
+    });
+  });
+
   it('blocks when requireReadyIssue is true and no closing issue has agent:ready', () => {
     const res = evaluateAutoMerge({
       ...base,
+      requireReadyIssue: true,
       linkedIssues: [{ number: 100, labels: ['bug'] }],
     });
     expect(res.action).toBe('noop');
@@ -355,13 +392,19 @@ describe('evaluateAutoMerge', () => {
         blockers: [`pr-label:${lbl}`],
       });
     }
-    expect(evaluateAutoMerge({ ...syncBase, baseRefName: 'release/v1' })).toMatchObject({
+    expect(
+      evaluateAutoMerge({ ...syncBase, baseRefName: 'release/v1', requireReadyIssue: true }),
+    ).toMatchObject({
       action: 'noop',
       enable: false,
       reason: 'missing-agent-ready-issue',
     });
     expect(
-      evaluateAutoMerge({ ...syncBase, headRefName: 'chore/sync-cross-repo-pins-copy' }),
+      evaluateAutoMerge({
+        ...syncBase,
+        headRefName: 'chore/sync-cross-repo-pins-copy',
+        requireReadyIssue: true,
+      }),
     ).toMatchObject({
       action: 'noop',
       enable: false,
