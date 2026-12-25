@@ -3,7 +3,8 @@
  * Automated cross-repository SHA pin synchronization for Qedium.
  *
  * Resolves the latest commit SHA of `Qedium/.github` touching the watched
- * control-plane paths (`.github/workflows`, `.github/actions`, `scripts`) and
+ * control-plane paths (`.github/workflows`, `.github/actions`, and the exact
+ * cross-repo scripts loaded by reusable `workflow_call` workflows) and
  * scans `.github/workflows/*.ya?ml` plus nested `.github/actions/<name>/action.ya?ml`
  * across `lean-init-ide`, `lean4-wasm`, and `lean-techcore` for:
  *   - `uses: Qedium/.github/.github/(workflows|actions)/...@<40-char-SHA>`
@@ -28,10 +29,18 @@ import { pathToFileURL } from 'node:url';
 export const ORG = 'Qedium';
 export const CONTROL_PLANE_REPO = `${ORG}/.github`;
 export const ACTIONS_DIR = '.github/actions';
+export const CONTROL_PLANE_SCRIPTS: readonly string[] = Object.freeze([
+  'scripts/auto-merge-policy.ts',
+  'scripts/domino-leaf-batch.ts',
+  'scripts/pr-refresh-policy.ts',
+  'scripts/upsert-pr-summary.ts',
+  'scripts/lib/org-label-catalog.ts',
+  'scripts/lib/pr-diff-policy.ts',
+]);
 export const CONTROL_PLANE_WATCHED_PATHS: readonly string[] = Object.freeze([
   '.github/workflows',
   ACTIONS_DIR,
-  'scripts',
+  ...CONTROL_PLANE_SCRIPTS,
 ]);
 export const REPO_SCAN_DIRS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'lean-init-ide': Object.freeze(['.github/workflows', ACTIONS_DIR]),

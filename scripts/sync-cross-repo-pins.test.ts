@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildPushArgs,
   buildSyncPrBody,
+  CONTROL_PLANE_SCRIPTS,
   CONTROL_PLANE_WATCHED_PATHS,
   GitHubHttpError,
   listLocalYamlTargets,
@@ -103,6 +104,69 @@ describe('TARGET_REPOS', () => {
   });
 });
 
+describe('CONTROL_PLANE_WATCHED_PATHS', () => {
+  it('replaces whole-directory scripts watch with exact cross-repo control-plane scripts', () => {
+    expect(CONTROL_PLANE_WATCHED_PATHS).not.toContain('scripts');
+    expect(CONTROL_PLANE_WATCHED_PATHS).not.toContain('scripts/**');
+    expect(CONTROL_PLANE_WATCHED_PATHS).toContain('.github/workflows');
+    expect(CONTROL_PLANE_WATCHED_PATHS).toContain('.github/actions');
+
+    const expectedScripts = [
+      'scripts/auto-merge-policy.ts',
+      'scripts/domino-leaf-batch.ts',
+      'scripts/pr-refresh-policy.ts',
+      'scripts/upsert-pr-summary.ts',
+      'scripts/lib/org-label-catalog.ts',
+      'scripts/lib/pr-diff-policy.ts',
+    ];
+    expect(CONTROL_PLANE_SCRIPTS).toEqual(expectedScripts);
+    for (const script of expectedScripts) {
+      expect(CONTROL_PLANE_WATCHED_PATHS).toContain(script);
+    }
+
+    const repoOnlyScripts = [
+      'scripts/arch-drift-audit.ts',
+      'scripts/check-pr-body.ts',
+      'scripts/kofi-append.ts',
+      'scripts/sync-cross-repo-pins.ts',
+      'scripts/sync-org-profile.ts',
+      'scripts/sync-roadmap-drift.ts',
+      'scripts/trae-hook-guard.mjs',
+      'scripts/trae-hook-guard.d.mts',
+      'scripts/verify-docs.ts',
+      'scripts/verify-live-refs.ts',
+      'scripts/auto-merge-policy.test.ts',
+      'scripts/sync-cross-repo-pins.test.ts',
+      'scripts/workflow-contracts.test.ts',
+    ];
+    const matchesWatchedPath = (file: string): boolean =>
+      CONTROL_PLANE_WATCHED_PATHS.some(
+        (watched) => file === watched || file.startsWith(`${watched}/`),
+      );
+
+    for (const script of expectedScripts) {
+      expect(matchesWatchedPath(script), `${script} should trigger pin sync`).toBe(true);
+    }
+    for (const script of repoOnlyScripts) {
+      expect(matchesWatchedPath(script), `${script} must not trigger pin sync`).toBe(false);
+    }
+  });
+
+  it('matches all scripts sparse-checked out by reusable workflow_call workflows', () => {
+    const workflowsDir = join(process.cwd(), '.github', 'workflows');
+    const referencedScripts = new Set<string>();
+    for (const file of readdirSync(workflowsDir)) {
+      if (!/\.ya?ml$/.test(file)) continue;
+      const content = readFileSync(join(workflowsDir, file), 'utf8');
+      if (!/^on:\s*\r?\n\s+workflow_call:/m.test(content)) continue;
+      for (const match of content.matchAll(/\bscripts\/[A-Za-z0-9._/-]+\.(?:ts|mjs|js)\b/g)) {
+        referencedScripts.add(match[0]);
+      }
+    }
+    expect([...CONTROL_PLANE_SCRIPTS].sort()).toEqual([...referencedScripts].sort());
+  });
+});
+
 describe('resolveControlPlaneSha', () => {
   it('picks the latest commit across watched control-plane paths instead of main HEAD', async () => {
     const requestedUrls: string[] = [];
@@ -113,7 +177,7 @@ describe('resolveControlPlaneSha', () => {
       [encodeURIComponent('.github/actions')]: [
         { sha: ACTIONS_SHA, commit: { committer: { date: '2026-12-22T12:00:00Z' } } },
       ],
-      [encodeURIComponent('scripts')]: [
+      [encodeURIComponent('scripts/domino-leaf-batch.ts')]: [
         { sha: SCRIPTS_SHA, commit: { committer: { date: '2026-12-21T08:00:00Z' } } },
       ],
     };
@@ -125,6 +189,9 @@ describe('resolveControlPlaneSha', () => {
           return payload as T;
         }
       }
+      if (url.includes('path=scripts%2F')) {
+        return [] as T;
+      }
       throw new Error(`Unexpected URL: ${url}`);
     };
 
@@ -133,13 +200,27 @@ describe('resolveControlPlaneSha', () => {
     expect(requestedUrls).toHaveLength(CONTROL_PLANE_WATCHED_PATHS.length);
     for (const url of requestedUrls) {
       expect(url).not.toMatch(/\/commits\/main$/);
+      expect(url).not.toContain('path=scripts&');
       expect(url).toContain('per_page=1');
     }
   });
 
+  it('picks a newer commit when any cross-repo control-plane script changes', async () => {
+    const scriptCommitFetch: JsonFetcher = async <T>(url: string): Promise<T> => {
+      if (url.includes(`path=${encodeURIComponent('scripts/upsert-pr-summary.ts')}`)) {
+        return [{ sha: SCRIPTS_SHA, commit: { committer: { date: '2026-12-24T09:00:00Z' } } }] as T;
+      }
+      if (url.includes(`path=${encodeURIComponent('.github/workflows')}`)) {
+        return [{ sha: NEW_SHA, commit: { committer: { date: '2026-12-20T01:00:00Z' } } }] as T;
+      }
+      return [] as T;
+    };
+    await expect(resolveControlPlaneSha(undefined, scriptCommitFetch)).resolves.toBe(SCRIPTS_SHA);
+  });
+
   it('skips watched paths with no commit history and throws if none exist', async () => {
     const partialFetch: JsonFetcher = async <T>(url: string): Promise<T> => {
-      if (url.includes('path=scripts')) {
+      if (url.includes(`path=${encodeURIComponent('scripts/auto-merge-policy.ts')}`)) {
         return [{ sha: SCRIPTS_SHA, commit: { author: { date: '2026-12-19T00:00:00Z' } } }] as T;
       }
       return [] as T;

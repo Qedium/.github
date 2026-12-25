@@ -6,10 +6,14 @@ on:
     paths:
       - '.github/workflows/auto-merge.yml'
       - '.github/workflows/_reusable-pr-comment.yml'
+      - '.github/workflows/_reusable-domino-leaf-batch.yml'
       - '.github/workflows/ci-refresh-open-prs.yml'
       - '.github/actions/**'
       - 'scripts/auto-merge-policy.ts'
+      - 'scripts/domino-leaf-batch.ts'
       - 'scripts/pr-refresh-policy.ts'
+      - 'scripts/upsert-pr-summary.ts'
+      - 'scripts/lib/org-label-catalog.ts'
       - 'scripts/lib/pr-diff-policy.ts'
   schedule:
     - cron: '17 */6 * * *'
