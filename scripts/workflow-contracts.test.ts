@@ -53,11 +53,29 @@ describe('control-plane workflow security & PR-only contracts', () => {
     expect(content).toContain('.github/actions');
   });
 
-  it('auto-merge.yml evaluates Blocked by / Depends on refs and supports --disable-auto revocation', () => {
+  it('auto-merge.yml evaluates Blocked by / Depends on refs, defaults require_ready_issue to false, and supports --disable-auto revocation', () => {
     const content = readWorkflow('auto-merge.yml');
     expect(content).toContain('--parse-blocking-refs');
     expect(content).toContain('blockingRefs');
     expect(content).toContain('--disable-auto');
+    expect(content).toMatch(/require_ready_issue:[\s\S]*?default:\s*false\b/);
+    expect(content).toContain('requireReadyIssue: process.env.REQUIRE_READY === "true"');
+  });
+
+  it('_reusable-domino-leaf-batch.yml invokes Domino v3 scripts with immutable SHA pin, TOCTOU head check, and --force-with-lease', () => {
+    const content = readWorkflow('_reusable-domino-leaf-batch.yml');
+    expect(content).not.toContain('pull_request_target');
+    expect(content).toContain('control_plane_ref:');
+    expect(content).toContain('scripts/domino-leaf-batch.ts');
+    expect(content).toContain('scripts/pr-refresh-policy.ts');
+    expect(content).toContain('--verify-heads');
+    expect(content).toContain('--force-with-lease');
+    expect(content).toContain('persist-credentials: false');
+    const usesLines = [...content.matchAll(/^\s*uses:\s*([^\s#]+)/gm)].map((m) => m[1] ?? '');
+    expect(usesLines.length).toBeGreaterThan(0);
+    for (const target of usesLines) {
+      expect(target).toMatch(/@[0-9a-f]{40}$/);
+    }
   });
 
   it('self-auto-merge.yml runs pull_request (same-repo only, never pull_request_target) with sparse-checkout from main, paginated files, controlPlaneSafeOnly, and pinned SHAs', () => {

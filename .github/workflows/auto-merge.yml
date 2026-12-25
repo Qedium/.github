@@ -18,10 +18,10 @@ on:
         type: string
         default: '26'
       require_ready_issue:
-        description: Require a closing issue with agent:ready (unless PR carries human:fast-track)
+        description: Require a closing issue with agent:ready (defaults to false; agent:ready is used for lane routing)
         required: false
         type: boolean
-        default: true
+        default: false
       protected_test_patterns:
         description: Newline- or comma-separated globs of protected safety/anti-tamper/soundness test files guarded against net weakening or skips
         required: false
@@ -176,7 +176,7 @@ jobs:
               changedFiles,
               deletedFiles,
               pinSyncDiffOnly: process.env.PIN_SYNC_DIFF_ONLY === "true",
-              requireReadyIssue: process.env.REQUIRE_READY !== "false",
+              requireReadyIssue: process.env.REQUIRE_READY === "true",
             }));
           ')"
           export AUTO_MERGE_INPUT_JSON

@@ -1,0 +1,280 @@
+name: Reusable · Domino v3 Leaf Batch
+
+on:
+  workflow_call:
+    inputs:
+      base_branch:
+        description: Base branch to build ephemeral Domino v3 integration branches off
+        required: false
+        type: string
+        default: main
+      ci_workflow:
+        description: Caller repository CI workflow filename to dispatch on the integration branch
+        required: false
+        type: string
+        default: ci.yml
+      max_batch_size:
+        description: Maximum number of PRs per Domino v3 integration branch
+        required: false
+        type: number
+        default: 4
+      ci_routes_path:
+        description: Path to caller repository .github/ci-routes.json
+        required: false
+        type: string
+        default: .github/ci-routes.json
+      control_plane_ref:
+        description: Immutable 40-char commit SHA of Qedium/.github to load Domino v3 scripts from
+        required: true
+        type: string
+      node_version:
+        description: Node.js version (>= 24) for running native TypeScript scripts
+        required: false
+        type: string
+        default: '26'
+      candidates_json:
+        description: Optional JSON array of candidate PR objects; fetched via GitHub CLI when empty
+        required: false
+        type: string
+        default: ''
+    secrets:
+      ci_bot_token:
+        description: Optional token for pushing ephemeral integration branches and dispatching CI
+        required: false
+    outputs:
+      action:
+        description: Planned Domino v3 batch action (build-batch or fallback-single-head)
+        value: ${{ jobs.leaf_batch.outputs.action }}
+      branch_name:
+        description: Ephemeral integration branch name created when built
+        value: ${{ jobs.leaf_batch.outputs.branch_name }}
+      selected_prs:
+        description: Comma-separated PR numbers selected in the integration batch
+        value: ${{ jobs.leaf_batch.outputs.selected_prs }}
+
+permissions:
+  contents: read
+
+jobs:
+  leaf_batch:
+    name: Validate & Dispatch Domino v3 Batch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: domino-leaf-batch-${{ github.repository }}-${{ inputs.base_branch }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      branch_name: ${{ steps.build.outputs.branch_name }}
+      selected_prs: ${{ steps.plan.outputs.selected_prs }}
+    steps:
+      - name: Validate control_plane_ref is an immutable 40-char SHA
+        env:
+          CONTROL_PLANE_REF: ${{ inputs.control_plane_ref }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${CONTROL_PLANE_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=Invalid control_plane_ref::Expected an immutable 40-char lowercase hexadecimal commit SHA."
+            exit 1
+          fi
+
+      - name: Checkout caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.base_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout Qedium Domino v3 scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Qedium/.github
+          ref: ${{ inputs.control_plane_ref }}
+          path: .qedium-control-plane
+          sparse-checkout: |
+            scripts/domino-leaf-batch.ts
+            scripts/pr-refresh-policy.ts
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Validate Domino v3 order-ideal batch
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.ci_bot_token || github.token }}
+          REPO: ${{ github.repository }}
+          BASE_BRANCH: ${{ inputs.base_branch }}
+          CI_ROUTES_PATH: ${{ inputs.ci_routes_path }}
+          MAX_BATCH_SIZE: ${{ inputs.max_batch_size }}
+          CANDIDATES_JSON: ${{ inputs.candidates_json }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CANDIDATES_JSON" ]; then
+            payload="$(CANDIDATES_JSON="$CANDIDATES_JSON" node -e '
+              const prs = JSON.parse(process.env.CANDIDATES_JSON || "[]");
+              console.log(JSON.stringify({ prs }));
+            ')"
+          else
+            prs_json="$(gh pr list \
+              --repo "$REPO" \
+              --state open \
+              --base "$BASE_BRANCH" \
+              --limit 100 \
+              --json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeStateStatus,labels,body,autoMergeRequest,statusCheckRollup,files)"
+
+            payload="$(PRS_JSON="$prs_json" node -e '
+              const prs = JSON.parse(process.env.PRS_JSON || "[]").map((pr) => ({
+                ...pr,
+                changedFiles: Array.isArray(pr.files) ? pr.files.map((f) => f.path) : [],
+                filesTruncated: Array.isArray(pr.files) && pr.files.length >= 100,
+              }));
+              console.log(JSON.stringify({ prs }));
+            ')"
+          fi
+
+          plan_json="$(printf '%s' "$payload" | node .qedium-control-plane/scripts/domino-leaf-batch.ts \
+            --plan \
+            --ci-routes "$CI_ROUTES_PATH" \
+            --max-batch-size "$MAX_BATCH_SIZE" \
+            --default-branch "$BASE_BRANCH")"
+
+          action="$(printf '%s' "$plan_json" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).action);')"
+          reason="$(printf '%s' "$plan_json" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).reason);')"
+          selected_csv="$(printf '%s' "$plan_json" | node -e 'const fs=require("node:fs"); console.log((JSON.parse(fs.readFileSync(0,"utf8")).selected || []).join(","));')"
+          pr_heads_json="$(printf '%s' "$plan_json" | node -e 'const fs=require("node:fs"); console.log(JSON.stringify(JSON.parse(fs.readFileSync(0,"utf8")).prHeads || {}));')"
+
+          {
+            echo "action=${action}"
+            echo "reason=${reason}"
+            echo "selected_prs=${selected_csv}"
+            echo "plan_json=${plan_json}"
+            echo "pr_heads_json=${pr_heads_json}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Domino v3 Order-Ideal Batch Plan"
+            echo "- **Action:** \`${action}\`"
+            echo "- **Reason:** \`${reason}\`"
+            echo "- **Selected PRs:** \`${selected_csv:-none}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build, push, and dispatch ephemeral integration branch
+        id: build
+        if: steps.plan.outputs.action == 'build-batch'
+        env:
+          GH_TOKEN: ${{ secrets.ci_bot_token || github.token }}
+          REPO: ${{ github.repository }}
+          BASE_BRANCH: ${{ inputs.base_branch }}
+          CI_WORKFLOW: ${{ inputs.ci_workflow }}
+          SELECTED_PRS: ${{ steps.plan.outputs.selected_prs }}
+          PLANNED_HEADS_JSON: ${{ steps.plan.outputs.pr_heads_json }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$CI_WORKFLOW" =~ ^[A-Za-z0-9._-]+\.ya?ml$ ]]; then
+            echo "::error::Invalid ci_workflow filename: $CI_WORKFLOW"
+            exit 1
+          fi
+
+          base_sha="$(git rev-parse "origin/${BASE_BRANCH}^{commit}")"
+          short_sha="${base_sha:0:10}"
+          branch_name="domino/leaf-batch-${short_sha}"
+
+          # Clean up stale ephemeral domino/leaf-batch-* branches before creating a new batch.
+          stale_refs="$(git ls-remote --heads origin 'refs/heads/domino/leaf-batch-*' | awk '{print $2}' || true)"
+          auth_b64="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          if [ -n "$stale_refs" ]; then
+            while IFS= read -r ref_name; do
+              [ -z "$ref_name" ] && continue
+              stale_branch="${ref_name#refs/heads/}"
+              if [ "$stale_branch" != "$branch_name" ]; then
+                git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+                  push origin --delete "$stale_branch" || true
+              fi
+            done <<< "$stale_refs"
+          fi
+
+          fetched_heads="{}"
+          IFS=',' read -r -a pr_array <<< "$SELECTED_PRS"
+          ordered_json="$(SELECTED_PRS="$SELECTED_PRS" node -e '
+            const nums = (process.env.SELECTED_PRS || "").split(",").filter(Boolean).map((n) => Number.parseInt(n, 10));
+            console.log(JSON.stringify(nums));
+          ')"
+          for pr_num in "${pr_array[@]}"; do
+            if ! [[ "$pr_num" =~ ^[0-9]+$ ]]; then
+              echo "::error::Invalid PR number in batch: $pr_num"
+              exit 1
+            fi
+            git fetch origin "refs/pull/${pr_num}/head:refs/remotes/origin/pr-${pr_num}"
+            head_oid="$(git rev-parse "refs/remotes/origin/pr-${pr_num}^{commit}")"
+            fetched_heads="$(FETCHED="$fetched_heads" PR_NUM="$pr_num" HEAD_OID="$head_oid" node -e '
+              const map = JSON.parse(process.env.FETCHED || "{}");
+              map[process.env.PR_NUM] = process.env.HEAD_OID;
+              console.log(JSON.stringify(map));
+            ')"
+          done
+
+          # TOCTOU guard: abort if any fetched PR head differs from the planned head.
+          verify_payload="$(PLANNED="$PLANNED_HEADS_JSON" FETCHED="$fetched_heads" node -e '
+            console.log(JSON.stringify({
+              plannedHeads: JSON.parse(process.env.PLANNED || "{}"),
+              fetchedHeads: JSON.parse(process.env.FETCHED || "{}"),
+            }));
+          ')"
+          verify_json="$(printf '%s' "$verify_payload" | node .qedium-control-plane/scripts/domino-leaf-batch.ts --verify-heads)"
+          verify_ok="$(printf '%s' "$verify_json" | node -e 'const fs=require("node:fs"); console.log(Boolean(JSON.parse(fs.readFileSync(0,"utf8")).ok));')"
+          if [ "$verify_ok" != "true" ]; then
+            echo "::error::PR head drift detected between plan and build; aborting batch: ${verify_json}"
+            exit 1
+          fi
+
+          build_payload="$(BASE_REF="$base_sha" BRANCH_NAME="$branch_name" ORDERED="$ordered_json" FETCHED="$fetched_heads" node -e '
+            console.log(JSON.stringify({
+              baseRef: process.env.BASE_REF,
+              branchName: process.env.BRANCH_NAME,
+              orderedPrs: JSON.parse(process.env.ORDERED || "[]"),
+              prHeads: JSON.parse(process.env.FETCHED || "{}"),
+              repoDir: ".",
+            }));
+          ')"
+          build_json="$(printf '%s' "$build_payload" | node .qedium-control-plane/scripts/domino-leaf-batch.ts --build)"
+
+          build_status="$(printf '%s' "$build_json" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).status);')"
+          build_reason="$(printf '%s' "$build_json" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).reason ?? JSON.parse(fs.readFileSync(0,"utf8")).error ?? "");')"
+          conflict_pr="$(printf '%s' "$build_json" | node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync(0,"utf8")).conflictingPr ?? "");')"
+
+          if [ "$build_status" = "built" ]; then
+            remote_oid="$(git ls-remote --heads origin "refs/heads/${branch_name}" | awk '{print $1}')"
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+              push --force-with-lease="refs/heads/${branch_name}:${remote_oid}" \
+              origin "refs/heads/${branch_name}:refs/heads/${branch_name}"
+            gh workflow run "$CI_WORKFLOW" --repo "$REPO" --ref "$branch_name"
+            {
+              echo "branch_name=${branch_name}"
+              echo "build_status=${build_status}"
+            } >> "$GITHUB_OUTPUT"
+            {
+              echo "- **Build Status:** \`built\`"
+              echo "- **Integration Branch:** \`${branch_name}\`"
+              echo "- **Dispatched Workflow:** \`${CI_WORKFLOW}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_b64}" \
+              push origin --delete "$branch_name" 2>/dev/null || true
+            {
+              echo "branch_name="
+              echo "build_status=${build_status}"
+            } >> "$GITHUB_OUTPUT"
+            {
+              echo "- **Build Status:** \`${build_status}\`"
+              echo "- **Reason:** \`${build_reason}\`"
+              echo "- **Conflicting PR:** \`${conflict_pr:-none}\`"
+              echo "- **Fallback:** Domino v3 single-head serialization"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
