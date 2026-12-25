@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { describe, expect, it } from 'vitest';
 import {
+  analyzePrDependencyGraph,
   BLOCKER_LABELS,
   classifyGateFiles,
   classifyPrDomino,
@@ -584,5 +585,338 @@ describe('Domino v2 deterministic concurrent scheduler', () => {
     ) as ReturnType<typeof scheduleDominoBatch>;
     expect(out.action).toBe('select');
     expect(out.selected.map((p) => [p.number, p.tier])).toEqual([[50, 'docs_only']]);
+  });
+});
+
+describe('Domino v3 analyzePrDependencyGraph', () => {
+  it('computes Kahn topoOrder, StrictMono depths, downstreamCount, and criticalPathLen for a linear chain', () => {
+    const graph = analyzePrDependencyGraph({
+      prs: [
+        { number: 3, body: 'Blocked by #2' },
+        { number: 2, body: 'Depends on #1' },
+        { number: 1, body: '' },
+      ],
+      rawTiers: { 1: 'docs_only', 2: 'leaf', 3: 'root' },
+    });
+
+    expect(graph.topoOrder).toEqual([1, 2, 3]);
+    expect(graph.cycleAndBlocked).toEqual([]);
+    expect(graph.depths).toEqual({ 1: 0, 2: 1, 3: 2 });
+    expect(graph.downstreamCount).toEqual({ 1: 2, 2: 1, 3: 0 });
+    expect(graph.criticalPathLen).toEqual({ 1: 2, 2: 1, 3: 0 });
+    expect(graph.effectiveTiers).toEqual({ 1: 'docs_only', 2: 'leaf', 3: 'root' });
+  });
+
+  it('avoids double-counting downstreamCount on diamond DAGs', () => {
+    const graph = analyzePrDependencyGraph({
+      prs: [
+        { number: 10, openBlockers: [] },
+        { number: 20, openBlockers: [10] },
+        { number: 30, openBlockers: [10] },
+        { number: 40, openBlockers: [20, 30] },
+      ],
+      rawTiers: { 10: 'leaf', 20: 'leaf', 30: 'leaf', 40: 'leaf' },
+    });
+
+    expect(graph.topoOrder).toEqual([10, 20, 30, 40]);
+    expect(graph.depths).toEqual({ 10: 0, 20: 1, 30: 1, 40: 2 });
+    expect(graph.downstreamCount).toEqual({ 10: 3, 20: 1, 30: 1, 40: 0 });
+    expect(graph.criticalPathLen).toEqual({ 10: 2, 20: 1, 30: 1, 40: 0 });
+  });
+
+  it('captures cycles, self-loops, and downstream-of-cycle PRs in cycleAndBlocked', () => {
+    const graph = analyzePrDependencyGraph({
+      prs: [
+        { number: 1, body: 'Healthy root' },
+        { number: 2, body: 'Blocked by #1' },
+        { number: 5, body: 'Blocked by #6' },
+        { number: 6, body: 'Blocked by #5' },
+        { number: 7, body: 'Blocked by #5' },
+        { number: 8, body: 'Blocked by #7' },
+        { number: 9, body: 'Blocked by #9' },
+      ],
+      rawTiers: {
+        1: 'leaf',
+        2: 'leaf',
+        5: 'leaf',
+        6: 'leaf',
+        7: 'leaf',
+        8: 'leaf',
+        9: 'leaf',
+      },
+    });
+
+    expect(graph.topoOrder).toEqual([1, 2]);
+    expect(graph.cycleAndBlocked).toEqual([5, 6, 7, 8, 9]);
+    expect(graph.internalBlockers[9]).toEqual([9]);
+  });
+
+  it('separates external blockers and propagates unhealthy status transitively along topoOrder', () => {
+    const graph = analyzePrDependencyGraph({
+      prs: [
+        { number: 10, body: 'Blocked by #999' },
+        { number: 11, body: 'Blocked by #10' },
+        { number: 12, body: 'Blocked by #11' },
+        { number: 20, body: '' },
+        { number: 21, body: 'Blocked by #20' },
+      ],
+      rawTiers: { 10: 'leaf', 11: 'leaf', 12: 'leaf', 20: 'leaf', 21: 'leaf' },
+      unhealthyPrs: new Set([20]),
+    });
+
+    expect(graph.internalBlockers[10]).toEqual([]);
+    expect(graph.externalBlockers[10]).toEqual([999]);
+    expect(graph.unhealthyPropagated).toEqual({
+      10: 'external-blockers',
+      11: 'upstream-unhealthy',
+      12: 'upstream-unhealthy',
+      21: 'upstream-unhealthy',
+    });
+  });
+
+  it('propagates monotonic fail-closed effectiveTiers along dependency edges (root -> docs_only becomes root)', () => {
+    const graph = analyzePrDependencyGraph({
+      prs: [
+        { number: 1, openBlockers: [] },
+        { number: 2, openBlockers: [1] },
+        { number: 3, openBlockers: [2] },
+      ],
+      openBlockersByPr: { 1: [], 2: [1], 3: [2] },
+      rawTiers: { 1: 'root', 2: 'docs_only', 3: 'leaf' },
+    });
+
+    expect(graph.effectiveTiers).toEqual({
+      1: 'root',
+      2: 'root',
+      3: 'root',
+    });
+  });
+});
+
+describe('Domino v3 scheduleDominoBatch priority & weighted root aging', () => {
+  const sampleRoutes = parseCiRoutesManifest({
+    schema: 'qedium-ci-routes-v1',
+    always_full_events: ['push'],
+    always_full_paths: ['package.json', 'pnpm-lock.yaml'],
+    known_top_level_paths: ['docs', 'packages', 'core', 'package.json', 'pnpm-lock.yaml'],
+    lanes: {
+      ui: { paths: ['packages/ui/**'], tier: 'leaf' },
+      api: { paths: ['packages/api/**'], tier: 'leaf' },
+      cli: { paths: ['packages/cli/**'], tier: 'leaf' },
+      kernel: { paths: ['core/**'], tier: 'root' },
+    },
+  });
+
+  it('skips behind PRs blocked by cycles, external blockers, open PR blockers, and unhealthy upstream', () => {
+    const result = scheduleDominoBatch({
+      ciRoutes: sampleRoutes,
+      prs: [
+        {
+          number: 1,
+          headRefName: 'feat/cycle-a',
+          changedFiles: ['packages/ui/a.ts'],
+          isBehind: true,
+          openBlockers: [2],
+        },
+        {
+          number: 2,
+          headRefName: 'feat/cycle-b',
+          changedFiles: ['packages/api/b.ts'],
+          isBehind: true,
+          openBlockers: [1],
+        },
+        {
+          number: 3,
+          headRefName: 'feat/ext-blocker',
+          changedFiles: ['packages/cli/c.ts'],
+          isBehind: true,
+          openBlockers: [999],
+        },
+        {
+          number: 4,
+          headRefName: 'feat/healthy-root',
+          changedFiles: ['packages/ui/root.ts'],
+          isBehind: true,
+        },
+        {
+          number: 5,
+          headRefName: 'feat/blocked-by-4',
+          changedFiles: ['packages/api/child.ts'],
+          isBehind: true,
+          openBlockers: [4],
+        },
+        {
+          number: 6,
+          headRefName: 'feat/draft-root',
+          changedFiles: ['packages/cli/draft.ts'],
+          isBehind: false,
+          isDraft: true,
+        },
+        {
+          number: 7,
+          headRefName: 'feat/blocked-by-draft',
+          changedFiles: ['docs/child.md'],
+          isBehind: true,
+          openBlockers: [6],
+        },
+      ],
+    });
+
+    expect(result.selected.map((p) => p.number)).toEqual([4]);
+    expect(result.depths?.[4]).toBe(0);
+    expect(result.skipped).toContainEqual({ number: 1, reason: 'dependency-cycle' });
+    expect(result.skipped).toContainEqual({ number: 2, reason: 'dependency-cycle' });
+    expect(result.skipped).toContainEqual({ number: 3, reason: 'open-blockers', tier: 'leaf' });
+    expect(result.skipped).toContainEqual({
+      number: 5,
+      reason: 'blocked-by-open-pr',
+      tier: 'leaf',
+    });
+    expect(result.skipped).toContainEqual({
+      number: 7,
+      reason: 'upstream-unhealthy',
+      tier: 'leaf',
+    });
+  });
+
+  it('prioritizes criticalPathLen and downstreamCount over autoMerge and PR number within same tier', () => {
+    const result = scheduleDominoBatch({
+      ciRoutes: sampleRoutes,
+      maxLeafBatch: 1,
+      prs: [
+        {
+          number: 10,
+          headRefName: 'feat/ui-automerge',
+          changedFiles: ['packages/ui/a.ts'],
+          isBehind: true,
+          autoMerge: true,
+        },
+        {
+          number: 20,
+          headRefName: 'feat/api-critical',
+          changedFiles: ['packages/api/b.ts'],
+          isBehind: true,
+          autoMerge: false,
+        },
+        {
+          number: 21,
+          headRefName: 'feat/api-dep-1',
+          changedFiles: ['packages/api/b1.ts'],
+          isBehind: true,
+          openBlockers: [20],
+        },
+        {
+          number: 22,
+          headRefName: 'feat/api-dep-2',
+          changedFiles: ['packages/api/b2.ts'],
+          isBehind: true,
+          openBlockers: [21],
+        },
+      ],
+    });
+
+    expect(result.selected).toHaveLength(1);
+    expect(result.selected[0]).toMatchObject({
+      number: 20,
+      tier: 'leaf',
+      depth: 0,
+      downstreamCount: 2,
+      criticalPathLen: 2,
+    });
+  });
+
+  it('applies weighted root aging: halves threshold for blocking root PRs', () => {
+    const basePrs = [
+      {
+        number: 1,
+        headRefName: 'docs/fast',
+        changedFiles: ['docs/fast.md'],
+        isBehind: true,
+      },
+      {
+        number: 10,
+        headRefName: 'feat/root-unblocked',
+        changedFiles: ['core/unblocked.ts'],
+        isBehind: true,
+      },
+      {
+        number: 20,
+        headRefName: 'feat/root-blocking',
+        changedFiles: ['core/blocking.ts'],
+        isBehind: true,
+      },
+      {
+        number: 21,
+        headRefName: 'feat/child-of-root',
+        changedFiles: ['packages/ui/child.ts'],
+        isBehind: true,
+        openBlockers: [20],
+      },
+    ];
+
+    // rootAgingThreshold=4 => blocking root threshold = floor(4/2) = 2, unblocked = 4.
+    const beforeThreshold = scheduleDominoBatch({
+      ciRoutes: sampleRoutes,
+      prs: basePrs,
+      rootAgingThreshold: 4,
+      consecutiveFastMerges: 1,
+    });
+    expect(beforeThreshold.reason).toBe('orthogonal-leaf-batch-selected');
+    expect(beforeThreshold.selected.map((p) => p.number)).toEqual([1]);
+
+    const atHalvedThreshold = scheduleDominoBatch({
+      ciRoutes: sampleRoutes,
+      prs: basePrs,
+      rootAgingThreshold: 4,
+      consecutiveFastMerges: 2,
+    });
+    expect(atHalvedThreshold.reason).toBe('root-aging-promoted');
+    expect(atHalvedThreshold.selected.map((p) => p.number)).toEqual([20]);
+    expect(atHalvedThreshold.selected[0]?.downstreamCount).toBe(1);
+  });
+
+  it('supports CLI --schedule-domino aging flags', () => {
+    const scriptPath = join(process.cwd(), 'scripts', 'pr-refresh-policy.ts');
+    const payload = JSON.stringify([
+      {
+        number: 1,
+        headRefName: 'docs/fast',
+        changedFiles: ['docs/fast.md'],
+        isBehind: true,
+      },
+      {
+        number: 20,
+        headRefName: 'feat/root-blocking',
+        changedFiles: ['core/blocking.ts'],
+        isBehind: true,
+      },
+      {
+        number: 21,
+        headRefName: 'feat/child',
+        changedFiles: ['packages/ui/child.ts'],
+        isBehind: true,
+        openBlockers: [20],
+      },
+    ]);
+    const out = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          scriptPath,
+          '--schedule-domino',
+          '--root-aging-threshold',
+          '4',
+          '--consecutive-fast-merges',
+          '2',
+        ],
+        {
+          input: payload,
+          encoding: 'utf8',
+        },
+      ),
+    ) as ReturnType<typeof scheduleDominoBatch>;
+    expect(out.action).toBe('select');
+    expect(out.reason).toBe('root-aging-promoted');
+    expect(out.selected.map((p) => p.number)).toEqual([20]);
   });
 });

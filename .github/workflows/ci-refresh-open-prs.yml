@@ -88,7 +88,7 @@ jobs:
             --state open \
             --base "$BASE_BRANCH" \
             --limit 100 \
-            --json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeable,labels,body)
+            --json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeable,labels,body,autoMergeRequest)
 
           cycle_json=$(printf '%s' "$prs_json" | node .qedium-control-plane/scripts/pr-refresh-policy.ts --detect-cycles)
 
@@ -181,8 +181,10 @@ jobs:
           fi
 
           candidates_file="$(mktemp)"
-          trap 'rm -f "$candidates_file"' EXIT
+          prs_json_file="$(mktemp)"
+          trap 'rm -f "$candidates_file" "$prs_json_file"' EXIT
           printf '[]' > "$candidates_file"
+          printf '%s' "$prs_json" > "$prs_json_file"
 
           for row in "${open_prs[@]}"; do
             IFS=$'\t' read -r pr_num head_ref head_oid is_draft mergeable labels_json <<< "$row"
@@ -209,6 +211,7 @@ jobs:
             rollup_json="$(gh pr view "$pr_num" --repo "$REPO" --json statusCheckRollup --jq '.statusCheckRollup // []' 2>/dev/null || printf '[]')"
 
             CAND_FILE="$candidates_file" \
+            PRS_JSON_FILE="$prs_json_file" \
             PR_NUM="$pr_num" \
             HEAD_REF="$head_ref" \
             HEAD_OID="$head_oid" \
@@ -224,6 +227,17 @@ jobs:
               const fs = require("node:fs");
               const file = process.env.CAND_FILE;
               const arr = JSON.parse(fs.readFileSync(file, "utf8"));
+              const prNum = Number(process.env.PR_NUM);
+              let body = "";
+              let autoMerge = false;
+              try {
+                const prs = JSON.parse(fs.readFileSync(process.env.PRS_JSON_FILE, "utf8"));
+                const prMeta = Array.isArray(prs) ? prs.find((p) => p && Number(p.number) === prNum) : undefined;
+                if (prMeta) {
+                  body = typeof prMeta.body === "string" ? prMeta.body : "";
+                  autoMerge = Boolean(prMeta.autoMergeRequest);
+                }
+              } catch {}
               const changedFiles = (process.env.PR_FILES_RAW || "")
                 .split(/\r?\n/)
                 .map((s) => s.trim())
@@ -233,7 +247,7 @@ jobs:
               try { labels = JSON.parse(process.env.LABELS_JSON || "[]"); } catch {}
               try { statusCheckRollup = JSON.parse(process.env.ROLLUP_JSON || "[]"); } catch {}
               arr.push({
-                number: Number(process.env.PR_NUM),
+                number: prNum,
                 headRefName: process.env.HEAD_REF || "",
                 headRefOid: process.env.HEAD_OID || "",
                 baseRefName: process.env.BASE_BRANCH || "main",
@@ -242,6 +256,8 @@ jobs:
                 isDraft: process.env.IS_DRAFT === "true",
                 mergeable: process.env.MERGEABLE || "UNKNOWN",
                 labels,
+                body,
+                autoMerge,
                 changedFiles,
                 isBehind: process.env.IS_BEHIND === "true",
                 inDependencyCycle: process.env.IN_CYCLE === "true",
@@ -256,7 +272,7 @@ jobs:
             --default-branch "$BASE_BRANCH" \
             --max-leaf-batch 3 \
             "${ci_routes_args[@]}" < "$candidates_file")"
-          echo "Domino v2 schedule decision: ${schedule_json}"
+          echo "Domino v3 schedule decision: ${schedule_json}"
 
           mapfile -t selected_rows < <(printf '%s' "$schedule_json" | node -e '
             const fs = require("node:fs");
@@ -274,7 +290,7 @@ jobs:
           ')
 
           if [ "${#selected_rows[@]}" -eq 0 ]; then
-            echo "No PRs selected for refresh by Domino v2 scheduler."
+            echo "No PRs selected for refresh by Domino v3 scheduler."
             exit 0
           fi
 

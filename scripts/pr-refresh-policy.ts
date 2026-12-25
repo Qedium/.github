@@ -266,6 +266,215 @@ export function detectDependencyCycles(prs: readonly DependencyPrInput[]): Depen
   return { cycles, affectedPrs };
 }
 
+export interface PrDependencyGraph {
+  readonly internalBlockers: Readonly<Record<number, readonly number[]>>;
+  readonly externalBlockers: Readonly<Record<number, readonly number[]>>;
+  readonly topoOrder: readonly number[];
+  readonly cycleAndBlocked: readonly number[];
+  readonly depths: Readonly<Record<number, number>>;
+  readonly downstreamCount: Readonly<Record<number, number>>;
+  readonly criticalPathLen: Readonly<Record<number, number>>;
+  readonly unhealthyPropagated: Readonly<Record<number, string>>;
+  readonly effectiveTiers: Readonly<Record<number, DominoTier>>;
+}
+
+function isUnhealthySet(
+  input: ReadonlySet<number> | Readonly<Record<number, string>> | undefined,
+): input is ReadonlySet<number> {
+  return (
+    typeof input === 'object' && input !== null && 'has' in input && typeof input.has === 'function'
+  );
+}
+
+function normalizeBlockerList(raw: readonly number[]): number[] {
+  const unique = new Set<number>();
+  for (const n of raw) {
+    if (Number.isSafeInteger(n) && n > 0) unique.add(n);
+  }
+  return [...unique].sort((a, b) => a - b);
+}
+
+/**
+ * 构建显式 PR 依赖 DAG，并执行 Kahn 拓扑排序：
+ * - 保留自环，使自环与环下游 PR 一并落入 `cycleAndBlocked`；
+ * - 确定性 tie-breaking：就绪队列按 PR 编号升序出队；
+ * - `depths` 满足严格单调 `depths[u] < depths[v]`（`Quiver.StrictMono` 证书）；
+ * - `downstreamCount` 通过可达集合并集计算，避免菱形依赖重复计数；
+ * - `criticalPathLen` 计算最长下游依赖链长度（叶子为 0）；
+ * - `unhealthyPropagated` 沿 `topoOrder` 传播 `'external-blockers'` / `'upstream-unhealthy'`；
+ * - `effectiveTiers` 沿依赖边 fail-closed 单调取 `max`（`docs_only < leaf < root`）。
+ */
+export function analyzePrDependencyGraph(options: {
+  readonly prs: readonly (DominoPrCandidate | DependencyPrInput)[];
+  readonly openBlockersByPr?: Readonly<Record<number, readonly number[]>>;
+  readonly rawTiers?: Readonly<Record<number, DominoTier>>;
+  readonly unhealthyPrs?: ReadonlySet<number> | Readonly<Record<number, string>>;
+}): PrDependencyGraph {
+  const { prs, openBlockersByPr, rawTiers, unhealthyPrs } = options;
+
+  const openPrNumbersSet = new Set<number>();
+  const prByNum = new Map<number, DominoPrCandidate | DependencyPrInput>();
+  for (const pr of prs) {
+    if (!Number.isSafeInteger(pr.number) || pr.number <= 0) continue;
+    openPrNumbersSet.add(pr.number);
+    prByNum.set(pr.number, pr);
+  }
+
+  const openPrNumbers = [...openPrNumbersSet].sort((a, b) => a - b);
+  const internalBlockers: Record<number, readonly number[]> = {};
+  const externalBlockers: Record<number, readonly number[]> = {};
+  const dependents = new Map<number, number[]>();
+  const inDegree = new Map<number, number>();
+
+  for (const num of openPrNumbers) {
+    dependents.set(num, []);
+    inDegree.set(num, 0);
+  }
+
+  for (const num of openPrNumbers) {
+    const pr = prByNum.get(num);
+    let rawBlockers: readonly number[];
+    if (openBlockersByPr && Object.prototype.hasOwnProperty.call(openBlockersByPr, num)) {
+      rawBlockers = openBlockersByPr[num] ?? [];
+    } else if (pr && 'openBlockers' in pr && Array.isArray(pr.openBlockers)) {
+      rawBlockers = pr.openBlockers;
+    } else {
+      const body = pr && typeof pr.body === 'string' ? pr.body : '';
+      rawBlockers = parseBlockedByRefs(body);
+    }
+
+    const normalized = normalizeBlockerList(rawBlockers);
+    const internal: number[] = [];
+    const external: number[] = [];
+    for (const blocker of normalized) {
+      if (openPrNumbersSet.has(blocker)) {
+        // Keep self-loops so Kahn detects them as cycles.
+        internal.push(blocker);
+      } else {
+        external.push(blocker);
+      }
+    }
+
+    internalBlockers[num] = internal;
+    externalBlockers[num] = external;
+    inDegree.set(num, internal.length);
+    for (const blocker of internal) {
+      dependents.get(blocker)?.push(num);
+    }
+  }
+
+  // Kahn's algorithm with deterministic ascending PR number tie-breaking.
+  const ready: number[] = [];
+  for (const num of openPrNumbers) {
+    if ((inDegree.get(num) ?? 0) === 0) {
+      ready.push(num);
+    }
+  }
+  ready.sort((a, b) => a - b);
+
+  const topoOrder: number[] = [];
+  while (ready.length > 0) {
+    const curr = ready.shift();
+    if (curr === undefined) break;
+    topoOrder.push(curr);
+    for (const dep of dependents.get(curr) ?? []) {
+      const nextDeg = (inDegree.get(dep) ?? 0) - 1;
+      inDegree.set(dep, nextDeg);
+      if (nextDeg === 0) {
+        ready.push(dep);
+        ready.sort((a, b) => a - b);
+      }
+    }
+  }
+
+  const topoSet = new Set(topoOrder);
+  const cycleAndBlocked = openPrNumbers.filter((num) => !topoSet.has(num));
+
+  const depths: Record<number, number> = {};
+  const downstreamCount: Record<number, number> = {};
+  const criticalPathLen: Record<number, number> = {};
+  const unhealthyPropagated: Record<number, string> = {};
+  const effectiveTiers: Record<number, DominoTier> = {};
+
+  for (const num of openPrNumbers) {
+    downstreamCount[num] = 0;
+    criticalPathLen[num] = 0;
+    effectiveTiers[num] = rawTiers?.[num] ?? 'root';
+  }
+
+  const isDirectUnhealthy = (num: number): boolean => {
+    if (!unhealthyPrs) return false;
+    if (isUnhealthySet(unhealthyPrs)) {
+      return unhealthyPrs.has(num);
+    }
+    return Boolean(unhealthyPrs[num]);
+  };
+
+  // Forward pass along topoOrder: depths, unhealthyPropagated, effectiveTiers.
+  for (const num of topoOrder) {
+    const blockers = internalBlockers[num] ?? [];
+    if (blockers.length === 0) {
+      depths[num] = 0;
+    } else {
+      let maxBlockerDepth = 0;
+      for (const b of blockers) {
+        const bd = depths[b] ?? 0;
+        if (bd > maxBlockerDepth) maxBlockerDepth = bd;
+      }
+      depths[num] = maxBlockerDepth + 1;
+    }
+
+    if ((externalBlockers[num]?.length ?? 0) > 0) {
+      unhealthyPropagated[num] = 'external-blockers';
+    } else if (blockers.some((b) => isDirectUnhealthy(b) || unhealthyPropagated[b] !== undefined)) {
+      unhealthyPropagated[num] = 'upstream-unhealthy';
+    }
+
+    let tier: DominoTier = rawTiers?.[num] ?? 'root';
+    for (const b of blockers) {
+      const bTier = effectiveTiers[b] ?? 'root';
+      if (DOMINO_TIER_RANK[bTier] > DOMINO_TIER_RANK[tier]) {
+        tier = bTier;
+      }
+    }
+    effectiveTiers[num] = tier;
+  }
+
+  // Reverse pass along topoOrder: diamond-safe downstreamCount & criticalPathLen.
+  const reachable = new Map<number, Set<number>>();
+  for (let i = topoOrder.length - 1; i >= 0; i -= 1) {
+    const num = topoOrder[i];
+    if (num === undefined) continue;
+    const reach = new Set<number>();
+    let maxChildPath = -1;
+    for (const dep of dependents.get(num) ?? []) {
+      if (!topoSet.has(dep)) continue;
+      reach.add(dep);
+      const childReach = reachable.get(dep);
+      if (childReach) {
+        for (const w of childReach) reach.add(w);
+      }
+      const childLen = criticalPathLen[dep] ?? 0;
+      if (childLen > maxChildPath) maxChildPath = childLen;
+    }
+    reachable.set(num, reach);
+    downstreamCount[num] = reach.size;
+    criticalPathLen[num] = maxChildPath >= 0 ? maxChildPath + 1 : 0;
+  }
+
+  return {
+    internalBlockers,
+    externalBlockers,
+    topoOrder,
+    cycleAndBlocked,
+    depths,
+    downstreamCount,
+    criticalPathLen,
+    unhealthyPropagated,
+    effectiveTiers,
+  };
+}
+
 /**
  * 返回某个 base 分支变更文件路径影响的 PR 门禁作用域；返回 null 表示不属于 PR 级门禁。
  */
@@ -562,6 +771,9 @@ export interface DominoPrCandidate {
   readonly isBehind: boolean;
   readonly ciState?: CiRunState;
   readonly inDependencyCycle?: boolean;
+  readonly openBlockers?: readonly number[];
+  readonly body?: string | null;
+  readonly autoMerge?: boolean;
 }
 
 export interface DominoSelectedPr {
@@ -570,6 +782,10 @@ export interface DominoSelectedPr {
   readonly headRefOid?: string;
   readonly tier: DominoTier;
   readonly lanes: readonly string[];
+  readonly depth?: number;
+  readonly downstreamCount?: number;
+  readonly criticalPathLen?: number;
+  readonly effectiveTier?: DominoTier;
 }
 
 export interface DominoSkippedPr {
@@ -585,6 +801,8 @@ export interface DominoScheduleResult {
   readonly failoverIgnoredPrNumbers: readonly number[];
   readonly selected: readonly DominoSelectedPr[];
   readonly skipped: readonly DominoSkippedPr[];
+  readonly dependencyGraph?: PrDependencyGraph;
+  readonly depths?: Readonly<Record<number, number>>;
 }
 
 function normalizePath(rawPath: string): string {
@@ -896,11 +1114,16 @@ function isActiveCiState(state: CiRunState | undefined): boolean {
 }
 
 /**
- * Hand-Built Domino v2 Deterministic Concurrent Scheduler:
- * 1. Fast-first ordering: `(tierRank, prNumber)` with `docs_only=0 < leaf=1 < root=2`.
- * 2. Root in-flight protection: healthy `root` PR on latest base with active CI pauses refreshes.
- * 3. Head failure failover: failed/conflicting/draft/blocked/cycle PRs never stall the queue.
- * 4. Orthogonal leaf deterministic batching: greedily batch up to `maxLeafBatch` (default 3)
+ * Domino v3 Deterministic Concurrent Scheduler:
+ * 1. Explicit dependency DAG via `analyzePrDependencyGraph` (Kahn topo sort, StrictMono depths,
+ *    diamond-safe downstreamCount, criticalPathLen, unhealthy propagation, monotonic effectiveTiers).
+ * 2. Fast-first + critical-path ordering for `depth === 0` behind PRs:
+ *    `(tierRank, -criticalPathLen, -downstreamCount, autoMerge ? 0 : 1, prNumber)`.
+ * 3. Root in-flight protection: healthy `root` PR on latest base with active CI pauses refreshes.
+ * 4. Head failure failover: failed/conflicting/draft/blocked/cycle PRs never stall the queue.
+ * 5. Weighted root aging: when `rootAgingThreshold > 0`, blocking `root` PRs (`downstreamCount > 0`)
+ *    halve their aging threshold (`max(1, floor(T / 2))`).
+ * 6. Orthogonal leaf deterministic batching: greedily batch up to `maxLeafBatch` (default 3)
  *    `docs_only`/`leaf` PRs with pairwise disjoint files AND pairwise disjoint non-global lanes.
  *    `root` PRs strictly run with `batchSize = 1`.
  */
@@ -909,9 +1132,61 @@ export function scheduleDominoBatch(options: {
   readonly ciRoutes?: ParsedCiRoutes | null;
   readonly maxLeafBatch?: number;
   readonly defaultBranch?: string;
+  readonly openBlockersByPr?: Readonly<Record<number, readonly number[]>>;
+  readonly consecutiveFastMerges?: number;
+  readonly rootAgingThreshold?: number;
 }): DominoScheduleResult {
-  const { prs, ciRoutes, defaultBranch } = options;
+  const { prs, ciRoutes, defaultBranch, openBlockersByPr } = options;
   const maxLeafBatch = Math.max(1, Math.floor(options.maxLeafBatch ?? 3));
+  const consecutiveFastMerges = Math.max(0, Math.floor(options.consecutiveFastMerges ?? 0));
+  const rootAgingThreshold =
+    options.rootAgingThreshold !== undefined && options.rootAgingThreshold > 0
+      ? Math.floor(options.rootAgingThreshold)
+      : 0;
+
+  const rawTiers: Record<number, DominoTier> = {};
+  const directUnhealthy = new Set<number>();
+  const classifications = new Map<number, DominoPrClassification>();
+  const cleanFilesByPr = new Map<number, readonly string[]>();
+  const blockedLabelsByPr = new Map<number, readonly string[]>();
+  const conflictingByPr = new Map<number, boolean>();
+
+  for (const pr of prs) {
+    const cleanFiles = [...new Set(pr.changedFiles.map(normalizePath).filter(Boolean))].sort();
+    cleanFilesByPr.set(pr.number, cleanFiles);
+    const classification = classifyPrDomino(cleanFiles, ciRoutes);
+    classifications.set(pr.number, classification);
+    rawTiers[pr.number] = classification.tier;
+
+    const blockedLabels = findBlockingLabels(
+      pr.labels ?? [],
+      pr.headRefName,
+      pr.baseRefName,
+      pr.defaultBranch ?? defaultBranch,
+    );
+    blockedLabelsByPr.set(pr.number, blockedLabels);
+    const isConflicting = (pr.mergeable ?? 'MERGEABLE').toUpperCase() === 'CONFLICTING';
+    conflictingByPr.set(pr.number, isConflicting);
+
+    if (
+      pr.isCrossRepository ||
+      pr.isDraft ||
+      isConflicting ||
+      pr.inDependencyCycle ||
+      blockedLabels.length > 0 ||
+      pr.ciState === 'FAILURE'
+    ) {
+      directUnhealthy.add(pr.number);
+    }
+  }
+
+  const dependencyGraph = analyzePrDependencyGraph({
+    prs,
+    openBlockersByPr,
+    rawTiers,
+    unhealthyPrs: directUnhealthy,
+  });
+  const cycleAndBlockedSet = new Set(dependencyGraph.cycleAndBlocked);
 
   const rootInFlightPrNumbers: number[] = [];
   const failoverIgnoredPrNumbers: number[] = [];
@@ -919,7 +1194,11 @@ export function scheduleDominoBatch(options: {
   const eligibleBehind: {
     readonly pr: DominoPrCandidate;
     readonly classification: DominoPrClassification;
+    readonly effectiveTier: DominoTier;
     readonly cleanFiles: readonly string[];
+    readonly depth: number;
+    readonly downstreamCount: number;
+    readonly criticalPathLen: number;
   }[] = [];
 
   for (const pr of prs) {
@@ -928,24 +1207,26 @@ export function scheduleDominoBatch(options: {
       continue;
     }
 
-    const blockedLabels = findBlockingLabels(
-      pr.labels ?? [],
-      pr.headRefName,
-      pr.baseRefName,
-      pr.defaultBranch ?? defaultBranch,
-    );
-    const isConflicting = (pr.mergeable ?? 'MERGEABLE').toUpperCase() === 'CONFLICTING';
+    const blockedLabels = blockedLabelsByPr.get(pr.number) ?? [];
+    const isConflicting = conflictingByPr.get(pr.number) ?? false;
+    const classification = classifications.get(pr.number) ?? {
+      tier: 'root' as DominoTier,
+      lanes: [],
+      isDocsOnly: false,
+      reason: 'missing-classification-fail-closed',
+    };
+    const effectiveTier = dependencyGraph.effectiveTiers[pr.number] ?? classification.tier;
     const isUnhealthy =
       Boolean(pr.isDraft) ||
       isConflicting ||
       Boolean(pr.inDependencyCycle) ||
+      cycleAndBlockedSet.has(pr.number) ||
       blockedLabels.length > 0;
 
     if (!pr.isBehind) {
-      const classification = classifyPrDomino(pr.changedFiles, ciRoutes);
       if (isUnhealthy || pr.ciState === 'FAILURE') {
         failoverIgnoredPrNumbers.push(pr.number);
-      } else if (classification.tier === 'root' && isActiveCiState(pr.ciState)) {
+      } else if (effectiveTier === 'root' && isActiveCiState(pr.ciState)) {
         rootInFlightPrNumbers.push(pr.number);
       }
       continue;
@@ -959,7 +1240,7 @@ export function scheduleDominoBatch(options: {
       skipped.push({ number: pr.number, reason: 'conflicting' });
       continue;
     }
-    if (pr.inDependencyCycle) {
+    if (pr.inDependencyCycle || cycleAndBlockedSet.has(pr.number)) {
       skipped.push({ number: pr.number, reason: 'dependency-cycle' });
       continue;
     }
@@ -967,10 +1248,29 @@ export function scheduleDominoBatch(options: {
       skipped.push({ number: pr.number, reason: 'blocked-label' });
       continue;
     }
+    if ((dependencyGraph.externalBlockers[pr.number]?.length ?? 0) > 0) {
+      skipped.push({ number: pr.number, reason: 'open-blockers', tier: effectiveTier });
+      continue;
+    }
+    if (dependencyGraph.unhealthyPropagated[pr.number] !== undefined) {
+      skipped.push({ number: pr.number, reason: 'upstream-unhealthy', tier: effectiveTier });
+      continue;
+    }
+    if ((dependencyGraph.internalBlockers[pr.number]?.length ?? 0) > 0) {
+      skipped.push({ number: pr.number, reason: 'blocked-by-open-pr', tier: effectiveTier });
+      continue;
+    }
 
-    const cleanFiles = [...new Set(pr.changedFiles.map(normalizePath).filter(Boolean))].sort();
-    const classification = classifyPrDomino(cleanFiles, ciRoutes);
-    eligibleBehind.push({ pr, classification, cleanFiles });
+    const cleanFiles = cleanFilesByPr.get(pr.number) ?? [];
+    eligibleBehind.push({
+      pr,
+      classification,
+      effectiveTier,
+      cleanFiles,
+      depth: dependencyGraph.depths[pr.number] ?? 0,
+      downstreamCount: dependencyGraph.downstreamCount[pr.number] ?? 0,
+      criticalPathLen: dependencyGraph.criticalPathLen[pr.number] ?? 0,
+    });
   }
 
   rootInFlightPrNumbers.sort((a, b) => a - b);
@@ -981,7 +1281,7 @@ export function scheduleDominoBatch(options: {
       skipped.push({
         number: item.pr.number,
         reason: 'root_in_flight_pause',
-        tier: item.classification.tier,
+        tier: item.effectiveTier,
       });
     }
     return {
@@ -991,6 +1291,8 @@ export function scheduleDominoBatch(options: {
       failoverIgnoredPrNumbers,
       selected: [],
       skipped,
+      dependencyGraph,
+      depths: dependencyGraph.depths,
     };
   }
 
@@ -1002,14 +1304,76 @@ export function scheduleDominoBatch(options: {
       failoverIgnoredPrNumbers,
       selected: [],
       skipped,
+      dependencyGraph,
+      depths: dependencyGraph.depths,
     };
   }
 
-  eligibleBehind.sort((a, b) => {
-    const rankDiff =
-      DOMINO_TIER_RANK[a.classification.tier] - DOMINO_TIER_RANK[b.classification.tier];
-    if (rankDiff !== 0) return rankDiff;
+  const comparePriorityWithinTier = (
+    a: (typeof eligibleBehind)[number],
+    b: (typeof eligibleBehind)[number],
+  ): number => {
+    const critDiff = b.criticalPathLen - a.criticalPathLen;
+    if (critDiff !== 0) return critDiff;
+    const downDiff = b.downstreamCount - a.downstreamCount;
+    if (downDiff !== 0) return downDiff;
+    const autoDiff = (a.pr.autoMerge ? 0 : 1) - (b.pr.autoMerge ? 0 : 1);
+    if (autoDiff !== 0) return autoDiff;
     return a.pr.number - b.pr.number;
+  };
+
+  const toSelectedPr = (item: (typeof eligibleBehind)[number]): DominoSelectedPr => ({
+    number: item.pr.number,
+    headRefName: item.pr.headRefName,
+    headRefOid: item.pr.headRefOid,
+    tier: item.effectiveTier,
+    lanes: item.classification.lanes,
+    depth: item.depth,
+    downstreamCount: item.downstreamCount,
+    criticalPathLen: item.criticalPathLen,
+    effectiveTier: item.effectiveTier,
+  });
+
+  // Weighted root aging promotion when rootAgingThreshold > 0.
+  if (rootAgingThreshold > 0) {
+    const promotedRoots = eligibleBehind
+      .filter((item) => {
+        if (item.effectiveTier !== 'root') return false;
+        const effectiveThreshold =
+          item.downstreamCount > 0
+            ? Math.max(1, Math.floor(rootAgingThreshold / 2))
+            : rootAgingThreshold;
+        return consecutiveFastMerges >= effectiveThreshold;
+      })
+      .sort(comparePriorityWithinTier);
+
+    const topRoot = promotedRoots[0];
+    if (topRoot) {
+      for (const item of eligibleBehind) {
+        if (item.pr.number === topRoot.pr.number) continue;
+        skipped.push({
+          number: item.pr.number,
+          reason: 'root-single-batch',
+          tier: item.effectiveTier,
+        });
+      }
+      return {
+        action: 'select',
+        reason: 'root-aging-promoted',
+        rootInFlightPrNumbers,
+        failoverIgnoredPrNumbers,
+        selected: [toSelectedPr(topRoot)],
+        skipped,
+        dependencyGraph,
+        depths: dependencyGraph.depths,
+      };
+    }
+  }
+
+  eligibleBehind.sort((a, b) => {
+    const rankDiff = DOMINO_TIER_RANK[a.effectiveTier] - DOMINO_TIER_RANK[b.effectiveTier];
+    if (rankDiff !== 0) return rankDiff;
+    return comparePriorityWithinTier(a, b);
   });
 
   const first = eligibleBehind[0];
@@ -1021,15 +1385,17 @@ export function scheduleDominoBatch(options: {
       failoverIgnoredPrNumbers,
       selected: [],
       skipped,
+      dependencyGraph,
+      depths: dependencyGraph.depths,
     };
   }
 
-  if (first.classification.tier === 'root') {
+  if (first.effectiveTier === 'root') {
     for (const item of eligibleBehind.slice(1)) {
       skipped.push({
         number: item.pr.number,
         reason: 'root-single-batch',
-        tier: item.classification.tier,
+        tier: item.effectiveTier,
       });
     }
     return {
@@ -1037,16 +1403,10 @@ export function scheduleDominoBatch(options: {
       reason: 'root-single-selected',
       rootInFlightPrNumbers,
       failoverIgnoredPrNumbers,
-      selected: [
-        {
-          number: first.pr.number,
-          headRefName: first.pr.headRefName,
-          headRefOid: first.pr.headRefOid,
-          tier: first.classification.tier,
-          lanes: first.classification.lanes,
-        },
-      ],
+      selected: [toSelectedPr(first)],
       skipped,
+      dependencyGraph,
+      depths: dependencyGraph.depths,
     };
   }
 
@@ -1059,15 +1419,15 @@ export function scheduleDominoBatch(options: {
       skipped.push({
         number: item.pr.number,
         reason: 'max-leaf-batch-reached',
-        tier: item.classification.tier,
+        tier: item.effectiveTier,
       });
       continue;
     }
-    if (item.classification.tier === 'root') {
+    if (item.effectiveTier === 'root') {
       skipped.push({
         number: item.pr.number,
         reason: 'deferred-root-behind-leaf-batch',
-        tier: item.classification.tier,
+        tier: item.effectiveTier,
       });
       continue;
     }
@@ -1075,7 +1435,7 @@ export function scheduleDominoBatch(options: {
       skipped.push({
         number: item.pr.number,
         reason: 'empty-changed-files',
-        tier: item.classification.tier,
+        tier: item.effectiveTier,
       });
       continue;
     }
@@ -1083,7 +1443,7 @@ export function scheduleDominoBatch(options: {
       skipped.push({
         number: item.pr.number,
         reason: 'overlapping-files',
-        tier: item.classification.tier,
+        tier: item.effectiveTier,
       });
       continue;
     }
@@ -1091,18 +1451,12 @@ export function scheduleDominoBatch(options: {
       skipped.push({
         number: item.pr.number,
         reason: 'overlapping-lanes',
-        tier: item.classification.tier,
+        tier: item.effectiveTier,
       });
       continue;
     }
 
-    selected.push({
-      number: item.pr.number,
-      headRefName: item.pr.headRefName,
-      headRefOid: item.pr.headRefOid,
-      tier: item.classification.tier,
-      lanes: item.classification.lanes,
-    });
+    selected.push(toSelectedPr(item));
     for (const f of item.cleanFiles) usedFiles.add(f);
     for (const lane of item.classification.lanes) usedLanes.add(lane);
   }
@@ -1114,6 +1468,8 @@ export function scheduleDominoBatch(options: {
     failoverIgnoredPrNumbers,
     selected,
     skipped,
+    dependencyGraph,
+    depths: dependencyGraph.depths,
   };
 }
 
@@ -1247,11 +1603,31 @@ function runScheduleDomino(flags: ReadonlyMap<string, string>): void {
   const maxLeafBatchRaw = Number.parseInt(flags.get('--max-leaf-batch') ?? '3', 10);
   const maxLeafBatch =
     Number.isFinite(maxLeafBatchRaw) && maxLeafBatchRaw > 0 ? maxLeafBatchRaw : 3;
+  const consecutiveFastMergesRaw = Number.parseInt(
+    flags.get('--consecutive-fast-merges') ?? '0',
+    10,
+  );
+  const consecutiveFastMerges =
+    Number.isFinite(consecutiveFastMergesRaw) && consecutiveFastMergesRaw > 0
+      ? consecutiveFastMergesRaw
+      : 0;
+  const rootAgingThresholdRaw = Number.parseInt(flags.get('--root-aging-threshold') ?? '0', 10);
+  const rootAgingThreshold =
+    Number.isFinite(rootAgingThresholdRaw) && rootAgingThresholdRaw > 0 ? rootAgingThresholdRaw : 0;
   const defaultBranch = flags.get('--default-branch') ?? 'main';
 
   if (!trimmed) {
     console.log(
-      JSON.stringify(scheduleDominoBatch({ prs: [], ciRoutes, maxLeafBatch, defaultBranch })),
+      JSON.stringify(
+        scheduleDominoBatch({
+          prs: [],
+          ciRoutes,
+          maxLeafBatch,
+          defaultBranch,
+          consecutiveFastMerges,
+          rootAgingThreshold,
+        }),
+      ),
     );
     return;
   }
@@ -1286,6 +1662,12 @@ function runScheduleDomino(flags: ReadonlyMap<string, string>): void {
       ? rec.changedFiles.filter((f): f is string => typeof f === 'string')
       : [];
 
+    const openBlockers = Array.isArray(rec.openBlockers)
+      ? rec.openBlockers.filter(
+          (n): n is number => typeof n === 'number' && Number.isSafeInteger(n),
+        )
+      : undefined;
+
     const ciState: CiRunState =
       typeof rec.ciState === 'string'
         ? (rec.ciState.toUpperCase() as CiRunState)
@@ -1305,10 +1687,24 @@ function runScheduleDomino(flags: ReadonlyMap<string, string>): void {
       isBehind: Boolean(rec.isBehind),
       ciState,
       inDependencyCycle: Boolean(rec.inDependencyCycle),
+      openBlockers,
+      body: typeof rec.body === 'string' ? rec.body : undefined,
+      autoMerge: typeof rec.autoMerge === 'boolean' ? rec.autoMerge : undefined,
     });
   }
 
-  console.log(JSON.stringify(scheduleDominoBatch({ prs, ciRoutes, maxLeafBatch, defaultBranch })));
+  console.log(
+    JSON.stringify(
+      scheduleDominoBatch({
+        prs,
+        ciRoutes,
+        maxLeafBatch,
+        defaultBranch,
+        consecutiveFastMerges,
+        rootAgingThreshold,
+      }),
+    ),
+  );
 }
 
 const isDirectRun =
