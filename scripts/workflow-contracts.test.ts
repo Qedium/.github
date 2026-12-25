@@ -39,9 +39,13 @@ describe('control-plane workflow security & PR-only contracts', () => {
   it('sync-cross-repo-pins.yml never pushes directly to main and watches control-plane policy scripts', () => {
     const content = readWorkflow('sync-cross-repo-pins.yml');
     expect(content).not.toMatch(/git\b[^\n]*\bpush\b[^\n]*\bmain\b/);
+    expect(content).toContain("'.github/workflows/_reusable-domino-leaf-batch.yml'");
     expect(content).toContain("'.github/actions/**'");
     expect(content).toContain("'scripts/auto-merge-policy.ts'");
+    expect(content).toContain("'scripts/domino-leaf-batch.ts'");
     expect(content).toContain("'scripts/pr-refresh-policy.ts'");
+    expect(content).toContain("'scripts/upsert-pr-summary.ts'");
+    expect(content).toContain("'scripts/lib/org-label-catalog.ts'");
     expect(content).toContain("'scripts/lib/pr-diff-policy.ts'");
   });
 
