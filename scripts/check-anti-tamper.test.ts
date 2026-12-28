@@ -103,6 +103,73 @@ describe('evaluateAntiTamper', () => {
         config,
       });
       expect(botBlockedOtherFile.ok).toBe(false);
+
+      // branchPrefix exemption (e.g. dependabot[bot] npm bumps) stays fail-closed on author, prefix, and paths.
+      const prefixConfigPath = join(root, 'anti-tamper-prefix.json');
+      writeFileSync(
+        prefixConfigPath,
+        JSON.stringify({
+          exact: ['package.json', 'pnpm-lock.yaml'],
+          botExemptions: [
+            {
+              author: 'dependabot[bot]',
+              branchPrefix: 'dependabot/npm_and_yarn/',
+              paths: ['package.json', 'pnpm-lock.yaml'],
+              reason: 'dependabot-npm-lockfile',
+            },
+            {
+              author: 'dependabot[bot]',
+              branch: '   ',
+              branchPrefix: '',
+              paths: ['.github/workflows/ci.yml'],
+              reason: 'invalid-empty-matcher',
+            },
+          ],
+        }),
+      );
+      const prefixConfig = loadAntiTamperConfig({ configFile: prefixConfigPath });
+      expect(prefixConfig.botExemptions).toHaveLength(1);
+
+      const depOk = evaluateAntiTamper({
+        changedPaths: ['package.json', 'pnpm-lock.yaml'],
+        eventName: 'pull_request',
+        author: 'dependabot[bot]',
+        headRef: 'dependabot/npm_and_yarn/vite-8.4.6',
+        config: prefixConfig,
+      });
+      expect(depOk.ok).toBe(true);
+      expect(depOk.bypassed).toBe(true);
+      expect(depOk.bypassReason).toBe('dependabot-npm-lockfile');
+
+      expect(
+        evaluateAntiTamper({
+          changedPaths: ['package.json'],
+          eventName: 'pull_request',
+          author: 'alice',
+          headRef: 'dependabot/npm_and_yarn/vite-8.4.6',
+          config: prefixConfig,
+        }).ok,
+      ).toBe(false);
+
+      expect(
+        evaluateAntiTamper({
+          changedPaths: ['package.json'],
+          eventName: 'pull_request',
+          author: 'dependabot[bot]',
+          headRef: 'dependabot/github_actions/actions-checkout-7',
+          config: prefixConfig,
+        }).ok,
+      ).toBe(false);
+
+      expect(
+        evaluateAntiTamper({
+          changedPaths: ['package.json', '.github/workflows/ci.yml'],
+          eventName: 'pull_request',
+          author: 'dependabot[bot]',
+          headRef: 'dependabot/npm_and_yarn/vite-8.4.6',
+          config: prefixConfig,
+        }).ok,
+      ).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -35,7 +35,8 @@ export const DEFAULT_PROTECTED_EXACT: readonly string[] = Object.freeze([
 
 export interface BotExemption {
   readonly author: string;
-  readonly branch: string;
+  readonly branch?: string;
+  readonly branchPrefix?: string;
   readonly paths: readonly string[];
   readonly reason?: string;
 }
@@ -131,9 +132,16 @@ export function loadAntiTamperConfig(options: {
         regexes.push(new RegExp(pattern));
       }
       for (const exemption of parsed.botExemptions ?? []) {
+        const branch = exemption.branch?.trim();
+        const branchPrefix = exemption.branchPrefix?.trim();
+        if (!branch && !branchPrefix) {
+          // Fail closed: require an explicit branch or branchPrefix on every bot exemption.
+          continue;
+        }
         botExemptions.push({
           author: exemption.author.trim().toLowerCase(),
-          branch: exemption.branch.trim(),
+          ...(branch ? { branch } : {}),
+          ...(branchPrefix ? { branchPrefix } : {}),
           paths: exemption.paths.map(normalizeRepoPath).filter(Boolean),
           ...(exemption.reason ? { reason: exemption.reason } : {}),
         });
@@ -217,10 +225,15 @@ export function evaluateAntiTamper(options: {
   const normalizedAuthor = (options.author ?? '').trim().toLowerCase();
   const normalizedHeadRef = (options.headRef ?? '').trim();
   for (const exemption of config.botExemptions) {
+    const exactBranch = exemption.branch?.trim() ?? '';
+    const branchPrefix = exemption.branchPrefix?.trim() ?? '';
+    const branchMatched =
+      (exactBranch.length > 0 && normalizedHeadRef === exactBranch) ||
+      (branchPrefix.length > 0 && normalizedHeadRef.startsWith(branchPrefix));
     const allowedPaths = new Set(exemption.paths.map(normalizeRepoPath));
     if (
       normalizedAuthor === exemption.author.trim().toLowerCase() &&
-      normalizedHeadRef === exemption.branch.trim() &&
+      branchMatched &&
       protectedHits.every((file) => allowedPaths.has(file))
     ) {
       return {
