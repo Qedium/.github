@@ -48,7 +48,7 @@ flowchart LR
 - [lean-init-ide#154 — \[i18n\] Community Internationalization: Translate UI, Lessons & Games / 社区多语言翻译征集](https://github.com/Qedium/lean-init-ide/discussions/154) · `General`
 - [lean-init-ide#74 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/Qedium/lean-init-ide/discussions/74) · `Announcements`
 
-> Audit archive: [Doc Tavern Discussions](https://github.com/Qedium/lean-init-ide/discussions/categories/doc-tavern-%E6%96%87%E6%A1%A3%E9%85%92%E9%A6%86) (read-only adversarial review transcripts)
+> Audit archive: [Doc Tavern Local Archive](https://github.com/Qedium/lean-init-ide/blob/main/docs/governance/doc-tavern/INDEX.md) (read-only Markdown archive; Discussions are reserved for human threads)
 
 #### Open Help-Wanted Issues
 
