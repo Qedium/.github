@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Qedium 组织级 CI 门禁分级刷新与新鲜度单源策略（零外部依赖，Node 24+ 原生运行）：
- * - 被可复用工作流 `.github/workflows/ci-refresh-open-prs.yml` 与各仓 PR 门禁共用；
+ * - 被各仓 PR 门禁与 `_reusable-domino-leaf-batch.yml` 共用（定时刷新模板 `ci-refresh-open-prs.yml` 已退役）；
  * - 只有当 base 分支上改动了 PR 实际会触发的 CI/CD 门禁，且在途 PR 属于受影响的分类、
  *   非草稿、非跨仓 fork、无合并冲突、未打阻塞标签（`status:blocked` / `do-not-merge`）
  *   且未处于 `Blocked by` / `Depends on` 循环依赖中时，才触发刷新或提醒。

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -101,33 +101,8 @@ describe('control-plane workflow security & PR-only contracts', () => {
     }
   });
 
-  it('ci-refresh-open-prs.yml omits callee concurrency to avoid caller deadlock, enforces 40-char SHA control_plane_ref, preserves permissions, runs cycle detection, and schedules Domino v2 batches', () => {
-    const content = readWorkflow('ci-refresh-open-prs.yml');
-    expect(content).not.toMatch(/^\s*concurrency:\s*$/m);
-    expect(content).toMatch(
-      /control_plane_ref:\s*\n(?:\s+description:[^\n]*\n)\s+required:\s*true\b/,
-    );
-    expect(content).not.toMatch(/control_plane_ref:[\s\S]*?default:\s*main/);
-    expect(content).toContain('Validate control_plane_ref is an immutable 40-char SHA');
-    expect(content).toContain('^[0-9a-f]{40}$');
-    expect(content).toMatch(/^\s{2}contents:\s*read$/m);
-    expect(content).toMatch(/^\s{2}pull-requests:\s*write$/m);
-    expect(content).toMatch(/^\s{2}actions:\s*write$/m);
-    expect(content).not.toMatch(/^\s{2}contents:\s*write$/m);
-    expect(content).toContain(
-      '--json number,headRefName,headRefOid,isCrossRepository,isDraft,mergeable,labels,body',
-    );
-    expect(content).toContain('--detect-cycles');
-    expect(content).toContain('gh pr ready --undo');
-    expect(content).toContain('--schedule-domino');
-    expect(content).toContain('.github/ci-routes.json');
-    expect(content).toContain('statusCheckRollup');
-    expect(content).not.toContain('pull_request_target');
-    const usesLines = [...content.matchAll(/^\s*uses:\s*([^\s#]+)/gm)].map((m) => m[1] ?? '');
-    expect(usesLines.length).toBeGreaterThan(0);
-    for (const target of usesLines) {
-      expect(target).toMatch(/^[^@]+@[0-9a-f]{40}$/);
-    }
+  it('retired ci-refresh-open-prs.yml template stays deleted', () => {
+    expect(existsSync(join(WORKFLOWS_DIR, 'ci-refresh-open-prs.yml'))).toBe(false);
   });
 
   it('biweekly-arch-drift-audit.yml is read-only, scheduled biweekly, and SHA-pinned', () => {
