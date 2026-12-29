@@ -11,7 +11,9 @@ import {
   replaceBlock,
   sanitize,
   DOC_TAVERN_ARCHIVE_URL,
+  CORE_DISCUSSION_NUMBERS,
   canonicalDiscussionUrl,
+  collectDiscussionNodesFromGraphQl,
   selectDiscussions,
   type OrgDiscussion,
   type OrgIssue,
@@ -192,6 +194,129 @@ describe('Doc Tavern archive filtering & compact entry', () => {
       },
     ]);
     expect(selected.map((d) => d.number)).toEqual([74]);
+  });
+
+  it('keeps core community discussions ahead of newer announcements and filters nightly relay threads', () => {
+    const selected = selectDiscussions(
+      [
+        discussion({
+          number: 521,
+          title: '2026-12-28 Nightly Tavern Relay — Batch 1',
+          category: 'Announcements',
+          updated_at: '2026-12-28T01:56:49Z',
+        }),
+        discussion({
+          number: 522,
+          title: '2026-12-28 Nightly Engineering Relay — Batch 2',
+          category: 'Announcements',
+          updated_at: '2026-12-28T01:56:50Z',
+        }),
+        discussion({
+          number: 523,
+          title: '2026-12-28 Nightly Relay — Batch 3',
+          category: 'Announcements',
+          updated_at: '2026-12-28T01:56:51Z',
+        }),
+        discussion({
+          number: 600,
+          title: 'Community Showcase: Lean in Undergrad',
+          category: 'Announcements',
+          pinned: true,
+          updated_at: '2026-12-29T00:00:00Z',
+        }),
+        discussion({
+          number: 74,
+          title: 'Roadmap & Public TODO',
+          category: 'Announcements',
+          updated_at: '2026-12-11T00:00:00Z',
+        }),
+        discussion({
+          number: 75,
+          title: 'Proof Arcade Community Challenges',
+          category: 'Ideas',
+          updated_at: '2026-12-11T00:00:01Z',
+        }),
+        discussion({
+          number: 154,
+          title: '[i18n] Community Internationalization',
+          category: 'General',
+          updated_at: '2026-12-11T00:00:02Z',
+        }),
+        discussion({
+          number: 155,
+          title: '[Feedback] Lesson Testing',
+          category: 'General',
+          updated_at: '2026-12-11T00:00:03Z',
+        }),
+      ],
+      6,
+    );
+
+    const nums = selected.map((d) => d.number);
+    for (const core of CORE_DISCUSSION_NUMBERS) {
+      expect(nums).toContain(core);
+    }
+    expect(nums).toContain(600);
+    expect(nums).not.toContain(521);
+    expect(nums).not.toContain(522);
+    expect(nums).not.toContain(523);
+  });
+
+  it('collects explicitly queried core discussion aliases even when absent from recent list', () => {
+    const selected = collectDiscussionNodesFromGraphQl({
+      discussions: {
+        nodes: [
+          {
+            number: 522,
+            title: '2026-12-28 Nightly Tavern Relay — Batch 2',
+            url: canonicalDiscussionUrl(522),
+            closed: false,
+            locked: false,
+            updatedAt: '2026-12-28T01:56:50Z',
+            category: { name: 'Announcements' },
+          },
+        ],
+      },
+      pinnedDiscussions: { nodes: [] },
+      core_74: {
+        number: 74,
+        title: 'Roadmap & Public TODO',
+        url: canonicalDiscussionUrl(74),
+        closed: false,
+        locked: false,
+        updatedAt: '2026-12-11T00:00:00Z',
+        category: { name: 'Announcements' },
+      },
+      core_75: {
+        number: 75,
+        title: 'Proof Arcade Community Challenges',
+        url: canonicalDiscussionUrl(75),
+        closed: false,
+        locked: false,
+        updatedAt: '2026-12-11T00:00:01Z',
+        category: { name: 'Ideas' },
+      },
+      core_154: {
+        number: 154,
+        title: '[i18n] Community Internationalization',
+        url: canonicalDiscussionUrl(154),
+        closed: false,
+        locked: false,
+        updatedAt: '2026-12-11T00:00:02Z',
+        category: { name: 'General' },
+      },
+      core_155: {
+        number: 155,
+        title: '[Feedback] Lesson Testing',
+        url: canonicalDiscussionUrl(155),
+        closed: false,
+        locked: false,
+        updatedAt: '2026-12-11T00:00:03Z',
+        category: { name: 'General' },
+      },
+    });
+
+    expect(selected.map((d) => d.number)).toEqual([155, 154, 75, 74]);
   });
 
   it('renders a compact Doc Tavern archive link in both English and Chinese profile blocks', () => {
