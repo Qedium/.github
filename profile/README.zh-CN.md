@@ -48,7 +48,7 @@ flowchart LR
 - [lean-init-ide#154 — \[i18n\] Community Internationalization: Translate UI, Lessons & Games / 社区多语言翻译征集](https://github.com/Qedium/lean-init-ide/discussions/154) · `General`
 - [lean-init-ide#74 — Roadmap & Public TODO · 项目路线图与公开待办](https://github.com/Qedium/lean-init-ide/discussions/74) · `Announcements`
 
-> 审计归档：[Doc Tavern（文档酒馆）归档入口](https://github.com/Qedium/lean-init-ide/discussions/categories/doc-tavern-%E6%96%87%E6%A1%A3%E9%85%92%E9%A6%86)（只读对抗式评审纪要）
+> 审计归档：[Doc Tavern 本地归档](https://github.com/Qedium/lean-init-ide/blob/main/docs/governance/doc-tavern/INDEX.md)（只读 Markdown 归档；Discussions 仅保留给人类社区交流）
 
 #### 开放中的工程悬赏（Help Wanted Issues）
 

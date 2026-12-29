@@ -39,7 +39,7 @@ export const CORE_DISCUSSION_NUMBERS = [74, 75, 154, 155] as const;
 const CORE_DISCUSSION_SET = new Set<number>(CORE_DISCUSSION_NUMBERS);
 export const EXCLUDED_DISCUSSION_NUMBERS = new Set<number>([3]);
 export const DOC_TAVERN_ARCHIVE_URL =
-  'https://github.com/Qedium/lean-init-ide/discussions/categories/doc-tavern-%E6%96%87%E6%A1%A3%E9%85%92%E9%A6%86';
+  'https://github.com/Qedium/lean-init-ide/blob/main/docs/governance/doc-tavern/INDEX.md';
 const ARCHIVE_CATEGORY_RE = /doc\s*tavern/i;
 const ARCHIVE_TITLE_RE = /\bnightly\s+(?:tavern\s+|engineering\s+)?relay\b/i;
 export const START = '<!-- AUTO:START -->';
@@ -314,8 +314,8 @@ export function renderBlock(
   lines.push('');
   lines.push(
     lang === 'en'
-      ? `> Audit archive: [Doc Tavern Discussions](${DOC_TAVERN_ARCHIVE_URL}) (read-only adversarial review transcripts)`
-      : `> 审计归档：[Doc Tavern（文档酒馆）归档入口](${DOC_TAVERN_ARCHIVE_URL})（只读对抗式评审纪要）`,
+      ? `> Audit archive: [Doc Tavern Local Archive](${DOC_TAVERN_ARCHIVE_URL}) (read-only Markdown archive; Discussions are reserved for human threads)`
+      : `> 审计归档：[Doc Tavern 本地归档](${DOC_TAVERN_ARCHIVE_URL})（只读 Markdown 归档；Discussions 仅保留给人类社区交流）`,
   );
 
   lines.push('');
