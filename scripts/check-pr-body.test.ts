@@ -1,5 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { evaluatePrBody, FAST_TRACK_LABEL, parsePrLabels } from './check-pr-body.ts';
+import {
+  evaluatePrBody,
+  FAST_TRACK_LABEL,
+  isAgentBotAuthor,
+  isMaintenanceBotAuthor,
+  parseAuthorList,
+  parsePrLabels,
+} from './check-pr-body.ts';
+
+describe('author classification', () => {
+  it('separates upstream maintenance bots, agent bots, and human contributors', () => {
+    expect(isMaintenanceBotAuthor('dependabot[bot]')).toBe(true);
+    expect(isMaintenanceBotAuthor('renovate[bot]')).toBe(true);
+    expect(isMaintenanceBotAuthor('github-actions[bot]')).toBe(true);
+    expect(isMaintenanceBotAuthor('qedium-agent[bot]')).toBe(false);
+
+    expect(isAgentBotAuthor('qedium-agent[bot]')).toBe(true);
+    expect(isAgentBotAuthor('some-future-agent[bot]')).toBe(true);
+    expect(isAgentBotAuthor('androidpoeple-agent-bot')).toBe(true);
+    expect(isAgentBotAuthor('dependabot[bot]')).toBe(false);
+    expect(isAgentBotAuthor('alice')).toBe(false);
+    expect(isAgentBotAuthor('alice', parseAuthorList('alice, bob'))).toBe(true);
+    expect(isAgentBotAuthor('')).toBe(false);
+  });
+});
 
 describe('evaluatePrBody', () => {
   it('accepts bilingual top-placed collapsible Simplified Chinese + English Summary PR descriptions', () => {
@@ -19,10 +43,10 @@ describe('evaluatePrBody', () => {
       '- [x] `pnpm test`',
     ].join('\n');
 
-    expect(evaluatePrBody({ body: valid, author: 'alice' }).ok).toBe(true);
+    expect(evaluatePrBody({ body: valid, author: 'qedium-agent[bot]' }).ok).toBe(true);
   });
 
-  it('rejects Simplified Chinese details block placed below English Summary', () => {
+  it('rejects Simplified Chinese details block placed below English Summary for agent bots', () => {
     const zhBottom = [
       '## Summary',
       '',
@@ -39,29 +63,41 @@ describe('evaluatePrBody', () => {
       '- [x] `pnpm test`',
     ].join('\n');
 
-    const verdict = evaluatePrBody({ body: zhBottom, author: 'alice' });
+    const verdict = evaluatePrBody({ body: zhBottom, author: 'qedium-agent[bot]' });
     expect(verdict.ok).toBe(false);
     expect(verdict.errors.some((e) => e.includes('必须置顶'))).toBe(true);
   });
 
-  it('rejects monolingual PR bodies, untouched placeholders, and unchecked/missing checklists', () => {
+  it('rejects monolingual PR bodies, untouched placeholders, and unchecked/missing checklists for agent bots and empty author', () => {
     const enOnly = evaluatePrBody({
       body: '## Summary\n\nUpdate org profile sync script.\n\n- [x] `pnpm test`',
-      author: 'alice',
+      author: 'qedium-agent[bot]',
     });
     expect(enOnly.ok).toBe(false);
     expect(enOnly.errors.some((e) => e.includes('缺少简体中文'))).toBe(true);
 
+    const legacyBot = evaluatePrBody({
+      body: 'Quick change.',
+      author: 'androidpoeple-agent-bot',
+    });
+    expect(legacyBot.ok).toBe(false);
+
+    const missingAuthor = evaluatePrBody({
+      body: 'Quick change.',
+      author: '',
+    });
+    expect(missingAuthor.ok).toBe(false);
+
     const zhOnly = evaluatePrBody({
       body: '## 变更摘要\n\n更新组织主页同步脚本。\n\n- [x] `pnpm test`',
-      author: 'alice',
+      author: 'qedium-agent[bot]',
     });
     expect(zhOnly.ok).toBe(false);
     expect(zhOnly.errors.some((e) => e.includes('缺少英文正文'))).toBe(true);
 
     const placeholder = evaluatePrBody({
       body: '<!-- Describe what changed, why it matters, and any user-visible or org-wide impact in English. -->',
-      author: 'alice',
+      author: 'qedium-agent[bot]',
     });
     expect(placeholder.ok).toBe(false);
     expect(placeholder.errors.some((e) => e.includes('占位文字'))).toBe(false);
@@ -76,7 +112,7 @@ describe('evaluatePrBody', () => {
         '',
         '- [x] `pnpm test`',
       ].join('\n'),
-      author: 'alice',
+      author: 'qedium-agent[bot]',
     });
     expect(visiblePlaceholder.ok).toBe(false);
     expect(visiblePlaceholder.errors.some((e) => e.includes('占位文字'))).toBe(true);
@@ -96,39 +132,45 @@ describe('evaluatePrBody', () => {
         '## Verification',
         '- [x] `pnpm test`',
       ].join('\n'),
-      author: 'alice',
+      author: 'qedium-agent[bot]',
     });
     expect(commentedPlaceholderWithValidBody).toEqual({ ok: true, errors: [] });
 
     const unchecked = evaluatePrBody({
       body: '<details><summary>简体中文</summary>修复工作流权限。</details>\n\n## Summary\n\nFix workflow permissions.\n\n- [ ] `pnpm test`',
-      author: 'alice',
+      author: 'qedium-agent[bot]',
     });
     expect(unchecked.ok).toBe(false);
     expect(unchecked.errors.some((e) => e.includes('未勾选'))).toBe(true);
 
     const noCheckbox = evaluatePrBody({
       body: '<details><summary>简体中文</summary>修复工作流权限。</details>\n\n## Summary\n\nFix workflow permissions.',
-      author: 'alice',
+      author: 'qedium-agent[bot]',
     });
     expect(noCheckbox.ok).toBe(false);
     expect(noCheckbox.errors.some((e) => e.includes('缺少已勾选'))).toBe(true);
   });
 
-  it('skips automated dependency bots', () => {
+  it('skips automated dependency bots and human contributors by default', () => {
     expect(evaluatePrBody({ body: '', author: 'dependabot[bot]' })).toEqual({
       ok: true,
       skipped: true,
       errors: [],
     });
     expect(evaluatePrBody({ body: '', author: 'renovate[bot]' }).skipped).toBe(true);
+    expect(evaluatePrBody({ body: '写两句人话就能提 PR。', author: 'alice' })).toEqual({
+      ok: true,
+      skipped: true,
+      errors: [],
+    });
   });
 
-  it('skips strict format checks when human:fast-track label is present', () => {
+  it('enforces strict checks when strictHumans is true unless human:fast-track is present', () => {
     expect(
       evaluatePrBody({
         body: 'Quick hotfix.',
         author: 'alice',
+        strictHumans: true,
         labels: [FAST_TRACK_LABEL],
       }),
     ).toEqual({
@@ -141,6 +183,7 @@ describe('evaluatePrBody', () => {
       evaluatePrBody({
         body: '',
         author: 'alice',
+        strictHumans: true,
         labels: ['review:fast', 'HUMAN:FAST-TRACK'],
       }).skipped,
     ).toBe(true);
@@ -148,6 +191,7 @@ describe('evaluatePrBody', () => {
     const withoutFastTrack = evaluatePrBody({
       body: 'Quick hotfix.',
       author: 'alice',
+      strictHumans: true,
       labels: ['review:fast'],
     });
     expect(withoutFastTrack.ok).toBe(false);

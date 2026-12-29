@@ -204,4 +204,64 @@ describe('parseLabels and parseCliArgs', () => {
     expect(args.author).toBe('alice');
     expect(args.headRef).toBe('feat/demo');
   });
+
+  it('parses human-vs-bot dual-track CLI flags', () => {
+    const args = parseCliArgs([
+      '--author',
+      '3y3y3y-huaiji',
+      '--author-association',
+      'OWNER',
+      '--agent-bots',
+      'custom-bot',
+    ]);
+    expect(args.authorAssociation).toBe('OWNER');
+    expect(args.agentBots).toBe('custom-bot');
+  });
+});
+
+describe('human-vs-bot dual-track anti-tamper', () => {
+  it('allows trusted humans to edit non-workflow everyday configs while still hard-locking workflows/actions', () => {
+    const ownerTsconfig = evaluateAntiTamper({
+      changedPaths: ['tsconfig.json', 'eslint.config.mjs'],
+      eventName: 'pull_request',
+      author: '3y3y3y-huaiji',
+      authorAssociation: 'OWNER',
+    });
+    expect(ownerTsconfig.ok).toBe(true);
+    expect(ownerTsconfig.bypassed).toBe(true);
+    expect(ownerTsconfig.bypassReason).toBe('trusted-human-non-workflow:owner');
+
+    const ownerWorkflow = evaluateAntiTamper({
+      changedPaths: ['.github/workflows/ci.yml'],
+      eventName: 'pull_request',
+      author: '3y3y3y-huaiji',
+      authorAssociation: 'OWNER',
+    });
+    expect(ownerWorkflow.ok).toBe(false);
+
+    const ownerAction = evaluateAntiTamper({
+      changedPaths: ['tsconfig.json', '.github/actions/pr-governance/action.yml'],
+      eventName: 'pull_request',
+      author: '3y3y3y-huaiji',
+      authorAssociation: 'MEMBER',
+    });
+    expect(ownerAction.ok).toBe(false);
+  });
+
+  it('keeps full anti-tamper lock on agent bots, external contributors, and missing authorAssociation', () => {
+    for (const sample of [
+      { author: 'qedium-agent[bot]', authorAssociation: 'OWNER' },
+      { author: 'androidpoeple-agent-bot', authorAssociation: 'COLLABORATOR' },
+      { author: 'external-alice', authorAssociation: 'FIRST_TIME_CONTRIBUTOR' },
+      { author: 'external-alice', authorAssociation: '' },
+      { author: '', authorAssociation: 'OWNER' },
+    ]) {
+      const verdict = evaluateAntiTamper({
+        changedPaths: ['tsconfig.json'],
+        eventName: 'pull_request',
+        ...sample,
+      });
+      expect(verdict.ok, JSON.stringify(sample)).toBe(false);
+    }
+  });
 });

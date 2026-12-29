@@ -1,16 +1,45 @@
 #!/usr/bin/env node
 /**
  * PR 描述双语与防摆设门禁（PR Body Gate，零外部依赖，Node 24+ 原生运行）：
- * 强制要求非机器人、非 `human:fast-track` 豁免的 PR 正文同时包含英文说明与简体中文说明；
- * 若使用 `<details><summary>简体中文</summary>` 折叠块，必须置顶在英文正文 / `## Summary` 之前，
- * 并拦截空描述、模板占位符与未勾选/缺失复选框。
+ * 人机分轨策略：
+ * - 上游维护机器人（dependabot[bot] / renovate[bot] / github-actions[bot]）：跳过正文校验；
+ * - AI 代理机器人（其余 *[bot]，如 qedium-agent[bot]，及默认/自定义代理名单）：强制英汉双语 + 置顶中文折叠块 + 已勾选复选框；
+ * - 人类贡献者（非机器人账号）：默认免除双语模板仪式（可通过 PR_BODY_STRICT_HUMANS=1 切回全员严格模式）；
+ * - 若 author 为空，按 fail-closed 原则走严格校验，防止漏传环境变量时静默放行。
  */
 import process from 'node:process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const BOT_AUTHORS = new Set(['dependabot[bot]', 'renovate[bot]', 'github-actions[bot]']);
+export const MAINTENANCE_BOT_AUTHORS: ReadonlySet<string> = new Set([
+  'dependabot[bot]',
+  'renovate[bot]',
+  'github-actions[bot]',
+]);
+export const DEFAULT_AGENT_BOT_AUTHORS: ReadonlySet<string> = new Set(['androidpoeple-agent-bot']);
 export const FAST_TRACK_LABEL = 'human:fast-track';
+
+export function parseAuthorList(raw?: string): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[,\r\n]+/)
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function isMaintenanceBotAuthor(author?: string): boolean {
+  const normalized = (author ?? '').trim().toLowerCase();
+  return normalized.length > 0 && MAINTENANCE_BOT_AUTHORS.has(normalized);
+}
+
+export function isAgentBotAuthor(author?: string, extraAgentBots?: readonly string[]): boolean {
+  const normalized = (author ?? '').trim().toLowerCase();
+  if (!normalized || MAINTENANCE_BOT_AUTHORS.has(normalized)) return false;
+  if (normalized.endsWith('[bot]')) return true;
+  if (DEFAULT_AGENT_BOT_AUTHORS.has(normalized)) return true;
+  if (!extraAgentBots || extraAgentBots.length === 0) return false;
+  return extraAgentBots.some((entry) => entry.trim().toLowerCase() === normalized);
+}
 
 const TEMPLATE_PLACEHOLDERS = [
   '一段话说清楚：改了什么、为什么改、用户能感知到什么变化',
@@ -111,13 +140,23 @@ export function evaluatePrBody(options: {
   readonly body: string;
   readonly author?: string;
   readonly labels?: readonly string[];
+  readonly extraAgentBots?: readonly string[];
+  readonly strictHumans?: boolean;
 }): PrBodyVerdict {
   const author = (options.author ?? '').trim().toLowerCase();
-  if (author && BOT_AUTHORS.has(author)) {
+  if (isMaintenanceBotAuthor(author)) {
     return { ok: true, skipped: true, errors: [] };
   }
 
   if (hasFastTrackLabel(options.labels)) {
+    return { ok: true, skipped: true, errors: [] };
+  }
+
+  if (
+    author.length > 0 &&
+    !isAgentBotAuthor(author, options.extraAgentBots) &&
+    !options.strictHumans
+  ) {
     return { ok: true, skipped: true, errors: [] };
   }
 
@@ -198,13 +237,17 @@ if (isDirectRun) {
   const body = process.env.PR_BODY ?? '';
   const author = process.env.PR_AUTHOR ?? '';
   const labels = parsePrLabels(process.env);
-  const verdict = evaluatePrBody({ body, author, labels });
+  const extraAgentBots = parseAuthorList(process.env.PR_AGENT_BOTS);
+  const strictHumans = process.env.PR_BODY_STRICT_HUMANS === '1';
+  const verdict = evaluatePrBody({ body, author, labels, extraAgentBots, strictHumans });
 
   if (verdict.skipped) {
-    if (hasFastTrackLabel(labels)) {
+    if (isMaintenanceBotAuthor(author)) {
+      process.stdout.write(`PR Body Gate: 已跳过自动化维护机器人（${author}）。\n`);
+    } else if (hasFastTrackLabel(labels)) {
       process.stdout.write(`PR Body Gate: 已跳过（命中 ${FAST_TRACK_LABEL} 标签豁免）。\n`);
     } else {
-      process.stdout.write(`PR Body Gate: 已跳过自动化机器人（${author}）。\n`);
+      process.stdout.write(`PR Body Gate: 已跳过人类贡献者双语模板校验（${author}）。\n`);
     }
   } else if (!verdict.ok) {
     process.stderr.write('[PR Body Gate Blocked] 请完善双语 PR 描述后再合入：\n');

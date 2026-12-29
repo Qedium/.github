@@ -58,6 +58,14 @@ inputs:
     description: 'PR 作者登录名'
     required: false
     default: ${{ github.event.pull_request.user.login }}
+  pr-author-association:
+    description: 'PR 作者与仓库的关系（OWNER / MEMBER / COLLABORATOR / CONTRIBUTOR / NONE 等）'
+    required: false
+    default: ${{ github.event.pull_request.author_association }}
+  agent-bot-authors:
+    description: '额外的 AI 代理机器人账号名单（逗号分隔，除 *[bot] 与默认名单外）'
+    required: false
+    default: ''
   pr-labels-json:
     description: 'PR 标签名称 JSON 数组'
     required: false
@@ -86,6 +94,7 @@ runs:
       env:
         PR_BODY: ${{ inputs.pr-body }}
         PR_AUTHOR: ${{ inputs.pr-author }}
+        PR_AGENT_BOTS: ${{ inputs.agent-bot-authors }}
         PR_LABELS_JSON: ${{ inputs.pr-labels-json }}
       run: node "${{ github.action_path }}/../../../scripts/check-pr-body.ts"
 
@@ -103,6 +112,8 @@ runs:
         GITHUB_EVENT_NAME: ${{ inputs.event-name }}
         PR_LABELS_JSON: ${{ inputs.pr-labels-json }}
         PR_AUTHOR: ${{ inputs.pr-author }}
+        PR_AUTHOR_ASSOCIATION: ${{ inputs.pr-author-association }}
+        PR_AGENT_BOTS: ${{ inputs.agent-bot-authors }}
         PR_HEAD_REF: ${{ inputs.pr-head-ref }}
         AT_BASE: ${{ inputs.anti-tamper-base || github.event.pull_request.base.sha }}
         AT_PROTECTED_PATHS: ${{ inputs.anti-tamper-protected-paths }}

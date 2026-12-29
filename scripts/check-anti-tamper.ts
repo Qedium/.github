@@ -17,12 +17,23 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
+import { isAgentBotAuthor, isMaintenanceBotAuthor, parseAuthorList } from './check-pr-body.ts';
 
 export const GATE_OVERRIDE_LABEL = 'allow-gate-edit';
 
-export const DEFAULT_PROTECTED_PREFIXES: readonly string[] = Object.freeze([
+export const HARD_LOCKED_PREFIXES: readonly string[] = Object.freeze([
   '.github/workflows/',
   '.github/actions/',
+]);
+
+export const TRUSTED_HUMAN_ASSOCIATIONS: ReadonlySet<string> = new Set([
+  'OWNER',
+  'MEMBER',
+  'COLLABORATOR',
+]);
+
+export const DEFAULT_PROTECTED_PREFIXES: readonly string[] = Object.freeze([
+  ...HARD_LOCKED_PREFIXES,
 ]);
 
 export const DEFAULT_PROTECTED_EXACT: readonly string[] = Object.freeze([
@@ -65,6 +76,8 @@ export interface AntiTamperCliArgs {
   readonly eventName: string;
   readonly labelsJson: string;
   readonly author: string;
+  readonly authorAssociation: string;
+  readonly agentBots: string;
   readonly headRef: string;
 }
 
@@ -193,11 +206,19 @@ export function isProtectedGatePath(
   return config.regexes.some((re) => re.test(path));
 }
 
+export function isHardLockedPath(rawPath: string): boolean {
+  const path = normalizeRepoPath(rawPath);
+  if (!path) return false;
+  return HARD_LOCKED_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
 export function evaluateAntiTamper(options: {
   readonly changedPaths: readonly string[];
   readonly labels?: readonly string[];
   readonly eventName?: string;
   readonly author?: string;
+  readonly authorAssociation?: string;
+  readonly extraAgentBots?: readonly string[];
   readonly headRef?: string;
   readonly config?: AntiTamperConfig;
 }): AntiTamperVerdict {
@@ -223,7 +244,23 @@ export function evaluateAntiTamper(options: {
   }
 
   const normalizedAuthor = (options.author ?? '').trim().toLowerCase();
+  const normalizedAssociation = (options.authorAssociation ?? '').trim().toUpperCase();
   const normalizedHeadRef = (options.headRef ?? '').trim();
+  const isTrustedHuman =
+    normalizedAuthor.length > 0 &&
+    !isMaintenanceBotAuthor(normalizedAuthor) &&
+    !isAgentBotAuthor(normalizedAuthor, options.extraAgentBots) &&
+    TRUSTED_HUMAN_ASSOCIATIONS.has(normalizedAssociation);
+
+  if (isTrustedHuman && protectedHits.every((file) => !isHardLockedPath(file))) {
+    return {
+      ok: true,
+      bypassed: true,
+      bypassReason: `trusted-human-non-workflow:${normalizedAssociation.toLowerCase()}`,
+      protectedHits,
+    };
+  }
+
   for (const exemption of config.botExemptions) {
     const exactBranch = exemption.branch?.trim() ?? '';
     const branchPrefix = exemption.branchPrefix?.trim() ?? '';
@@ -321,6 +358,8 @@ export function parseCliArgs(argv: readonly string[]): AntiTamperCliArgs {
   let eventName = process.env.GITHUB_EVENT_NAME ?? 'pull_request';
   let labelsJson = process.env.PR_LABELS_JSON ?? '[]';
   let author = process.env.PR_AUTHOR ?? '';
+  let authorAssociation = process.env.PR_AUTHOR_ASSOCIATION ?? '';
+  let agentBots = process.env.PR_AGENT_BOTS ?? '';
   let headRef = process.env.PR_HEAD_REF ?? process.env.GITHUB_HEAD_REF ?? '';
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -334,6 +373,9 @@ export function parseCliArgs(argv: readonly string[]): AntiTamperCliArgs {
     } else if (arg === '--event' && argv[i + 1]) eventName = argv[++i] ?? '';
     else if (arg === '--labels-json' && argv[i + 1]) labelsJson = argv[++i] ?? '[]';
     else if (arg === '--author' && argv[i + 1]) author = argv[++i] ?? '';
+    else if (arg === '--author-association' && argv[i + 1]) {
+      authorAssociation = argv[++i] ?? '';
+    } else if (arg === '--agent-bots' && argv[i + 1]) agentBots = argv[++i] ?? '';
     else if (arg === '--head-ref' && argv[i + 1]) headRef = argv[++i] ?? '';
   }
 
@@ -346,6 +388,8 @@ export function parseCliArgs(argv: readonly string[]): AntiTamperCliArgs {
     eventName,
     labelsJson,
     author,
+    authorAssociation,
+    agentBots,
     headRef,
   };
 }
@@ -370,6 +414,8 @@ if (isDirectRun) {
     labels,
     eventName: args.eventName,
     author: args.author,
+    authorAssociation: args.authorAssociation,
+    extraAgentBots: parseAuthorList(args.agentBots),
     headRef: args.headRef,
     config,
   });
