@@ -1,0 +1,31 @@
+name: 'Sync Issue Checklist'
+description: '根据 push commit message 中的 Check:/Done:/Checklist: 指令自动勾选目标 GitHub Issue 的 - [ ] 复选框（零外部依赖，Node 24+ 原生运行）。'
+
+inputs:
+  node-version:
+    description: 'Node.js 版本（需 >=24 以原生执行 TypeScript）'
+    required: false
+    default: '24'
+  setup-node:
+    description: '是否在 action 内安装 Node.js'
+    required: false
+    default: 'true'
+  github-token:
+    description: '具备 issues: write 权限的 GitHub Token'
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Node.js
+      if: inputs.setup-node == 'true'
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: '解析 commit Check:/Done: 并同步 Issue 清单'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: node "${{ github.action_path }}/../../../scripts/sync-issue-checklist.ts"
