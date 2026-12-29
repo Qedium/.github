@@ -35,10 +35,13 @@ export const DISCUSSION_REPO = 'lean-init-ide' as const;
 export const LABELS = ['help wanted', 'i18n'] as const;
 export const MAX_ITEMS = 6;
 export const MAX_DISCUSSIONS = 6;
+export const CORE_DISCUSSION_NUMBERS = [74, 75, 154, 155] as const;
+const CORE_DISCUSSION_SET = new Set<number>(CORE_DISCUSSION_NUMBERS);
 export const EXCLUDED_DISCUSSION_NUMBERS = new Set<number>([3]);
 export const DOC_TAVERN_ARCHIVE_URL =
   'https://github.com/Qedium/lean-init-ide/discussions/categories/doc-tavern-%E6%96%87%E6%A1%A3%E9%85%92%E9%A6%86';
 const ARCHIVE_CATEGORY_RE = /doc\s*tavern/i;
+const ARCHIVE_TITLE_RE = /\bnightly\s+(?:tavern\s+|engineering\s+)?relay\b/i;
 export const START = '<!-- AUTO:START -->';
 export const END = '<!-- AUTO:END -->';
 export const MAX_TITLE_LENGTH = 110;
@@ -103,6 +106,7 @@ interface GhDiscussionsGraphQlResponse {
     repository?: {
       discussions?: { nodes?: GhGraphQlDiscussionNode[] };
       pinnedDiscussions?: { nodes?: Array<{ discussion?: { number?: number } | null }> };
+      [key: string]: unknown;
     };
   };
   errors?: Array<{ message?: string }>;
@@ -228,13 +232,17 @@ export function mergeIssues(
 }
 
 /**
- * Filter excluded discussions and sort pinned discussions first, then by
- * most recently updated (tie-breaking by discussion number).
+ * Filter excluded/archive discussions (including Doc Tavern and nightly relay transcripts)
+ * and always prioritize core community discussions, then pinned, then most recently updated
+ * (tie-breaking by discussion number).
  */
 export function isArchiveDiscussion(
-  discussion: Pick<OrgDiscussion, 'category' | 'locked'>,
+  discussion: Pick<OrgDiscussion, 'category' | 'locked'> & { title?: string },
 ): boolean {
-  return Boolean(discussion.locked) || ARCHIVE_CATEGORY_RE.test(discussion.category ?? '');
+  if (discussion.locked) return true;
+  if (ARCHIVE_CATEGORY_RE.test(discussion.category ?? '')) return true;
+  if (discussion.title && ARCHIVE_TITLE_RE.test(discussion.title)) return true;
+  return false;
 }
 
 export function canonicalDiscussionUrl(number: number): string {
@@ -248,19 +256,22 @@ export function selectDiscussions(
   const byNumber = new Map<number, OrgDiscussion>();
   for (const discussion of discussions) {
     if (EXCLUDED_DISCUSSION_NUMBERS.has(discussion.number)) continue;
-    if (isArchiveDiscussion(discussion)) continue;
+    if (!CORE_DISCUSSION_SET.has(discussion.number) && isArchiveDiscussion(discussion)) continue;
     byNumber.set(discussion.number, discussion);
   }
 
   return [...byNumber.values()]
     .sort((a, b) => {
+      const coreDelta =
+        Number(CORE_DISCUSSION_SET.has(b.number)) - Number(CORE_DISCUSSION_SET.has(a.number));
+      if (coreDelta !== 0) return coreDelta;
       const pinnedDelta = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
       if (pinnedDelta !== 0) return pinnedDelta;
       const updatedDelta = Date.parse(b.updated_at) - Date.parse(a.updated_at);
       if (updatedDelta !== 0) return updatedDelta;
       return a.number - b.number;
     })
-    .slice(0, limit);
+    .slice(0, Math.max(limit, CORE_DISCUSSION_NUMBERS.length));
 }
 
 export function renderBlock(
@@ -473,10 +484,22 @@ export async function fetchIssues(
   return mergeIssues(groups);
 }
 
+const CORE_DISCUSSION_FIELDS = CORE_DISCUSSION_NUMBERS.map(
+  (num) => `core_${num}: discussion(number: ${num}) {
+        number
+        title
+        url
+        closed
+        locked
+        updatedAt
+        category { name }
+      }`,
+).join('\n      ');
+
 const DISCUSSIONS_QUERY = `
   query($owner: String!, $name: String!) {
     repository(owner: $owner, name: $name) {
-      discussions(first: 20, states: [OPEN], orderBy: { field: UPDATED_AT, direction: DESC }) {
+      discussions(first: 50, states: [OPEN], orderBy: { field: UPDATED_AT, direction: DESC }) {
         nodes {
           number
           title
@@ -492,9 +515,45 @@ const DISCUSSIONS_QUERY = `
           discussion { number }
         }
       }
+      ${CORE_DISCUSSION_FIELDS}
     }
   }
 `;
+
+export function collectDiscussionNodesFromGraphQl(
+  repoData: NonNullable<NonNullable<GhDiscussionsGraphQlResponse['data']>['repository']>,
+): OrgDiscussion[] {
+  const pinnedSet = new Set<number>(
+    (repoData.pinnedDiscussions?.nodes ?? [])
+      .map((node) => node.discussion?.number)
+      .filter((num): num is number => typeof num === 'number'),
+  );
+
+  const candidates: GhGraphQlDiscussionNode[] = [...(repoData.discussions?.nodes ?? [])];
+  for (const num of CORE_DISCUSSION_NUMBERS) {
+    const coreNode = repoData[`core_${num}`] as GhGraphQlDiscussionNode | null | undefined;
+    if (coreNode && typeof coreNode.number === 'number') {
+      candidates.push(coreNode);
+    }
+  }
+
+  const openDiscussions: OrgDiscussion[] = [];
+  for (const node of candidates) {
+    if (node.closed) continue;
+    openDiscussions.push({
+      repo: DISCUSSION_REPO,
+      number: node.number,
+      title: node.title,
+      url: canonicalDiscussionUrl(node.number),
+      category: node.category?.name ?? '',
+      updated_at: node.updatedAt,
+      pinned: pinnedSet.has(node.number),
+      locked: Boolean(node.locked),
+    });
+  }
+
+  return selectDiscussions(openDiscussions);
+}
 
 export async function fetchDiscussions(offline: boolean): Promise<OrgDiscussion[]> {
   if (offline) {
@@ -513,28 +572,11 @@ export async function fetchDiscussions(offline: boolean): Promise<OrgDiscussion[
   }
 
   const repoData = payload.data?.repository;
-  const pinnedSet = new Set<number>(
-    (repoData?.pinnedDiscussions?.nodes ?? [])
-      .map((node) => node.discussion?.number)
-      .filter((num): num is number => typeof num === 'number'),
-  );
-
-  const openDiscussions: OrgDiscussion[] = [];
-  for (const node of repoData?.discussions?.nodes ?? []) {
-    if (node.closed) continue;
-    openDiscussions.push({
-      repo: DISCUSSION_REPO,
-      number: node.number,
-      title: node.title,
-      url: canonicalDiscussionUrl(node.number),
-      category: node.category?.name ?? '',
-      updated_at: node.updatedAt,
-      pinned: pinnedSet.has(node.number),
-      locked: Boolean(node.locked),
-    });
+  if (!repoData) {
+    return [];
   }
 
-  return selectDiscussions(openDiscussions);
+  return collectDiscussionNodesFromGraphQl(repoData);
 }
 
 export interface SyncOptions {
