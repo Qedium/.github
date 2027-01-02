@@ -9,7 +9,7 @@ export interface OrgLabelSpec {
   readonly name: string;
   readonly color: string;
   readonly description: string;
-  readonly category: 'lane' | 'status' | 'governance' | 'review' | 'impact';
+  readonly category: 'status' | 'governance' | 'review' | 'impact';
   /** Optional repo short-name allowlist (omitted = all org repos). */
   readonly repos?: readonly string[];
 }
@@ -18,30 +18,6 @@ export interface OrgLabelSpec {
  * Canonical Qedium organization label taxonomy (SSOT for cross-repo automation).
  */
 export const QEDIUM_ORG_LABELS: readonly OrgLabelSpec[] = Object.freeze([
-  {
-    name: 'lane:agent-1',
-    color: '0E8A16',
-    description: 'Claimed by automated execution lane agent-1',
-    category: 'lane',
-  },
-  {
-    name: 'lane:agent-2',
-    color: '1D76DB',
-    description: 'Claimed by automated execution lane agent-2',
-    category: 'lane',
-  },
-  {
-    name: 'lane:agent-3',
-    color: '5319E7',
-    description: 'Claimed by automated execution lane agent-3',
-    category: 'lane',
-  },
-  {
-    name: 'lane:agent-4',
-    color: '006B75',
-    description: 'Claimed by automated execution lane agent-4',
-    category: 'lane',
-  },
   {
     name: 'status:in-progress',
     color: 'FBCA04',
@@ -124,16 +100,9 @@ export function orgLabelsForRepo(repo: string): readonly OrgLabelSpec[] {
   return QEDIUM_ORG_LABELS.filter((spec) => !spec.repos || spec.repos.includes(shortName));
 }
 
-export const LANE_LABELS: ReadonlySet<string> = new Set([
-  'lane:agent-1',
-  'lane:agent-2',
-  'lane:agent-3',
-  'lane:agent-4',
-]);
-
 export const STATUS_LABELS: ReadonlySet<string> = new Set(['status:in-progress', 'status:blocked']);
 
-export const ALLOWED_LABELS: ReadonlySet<string> = new Set([...LANE_LABELS, ...STATUS_LABELS]);
+export const ALLOWED_LABELS: ReadonlySet<string> = new Set([...STATUS_LABELS]);
 
 export const REVIEW_IMPACT_LABELS: ReadonlyMap<string, OrgLabelSpec> = new Map(
   QEDIUM_ORG_LABELS.filter((spec) => spec.category === 'review' || spec.category === 'impact').map(

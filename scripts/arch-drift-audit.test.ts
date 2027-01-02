@@ -148,8 +148,8 @@ describe('arch-drift-audit', () => {
     const issues = [
       {
         number: 101,
-        title: 'Stale lane task',
-        labels: ['status:in-progress', 'lane:agent-1'],
+        title: 'Stale claimed task',
+        labels: ['status:in-progress'],
         updatedAt: '2026-12-08T00:00:00.000Z',
         url: 'https://github.com/Qedium/.github/issues/101',
       },
