@@ -293,7 +293,7 @@ export class GitHubPrSummaryClient implements PrSummaryApiClient {
 
 /**
  * Parses a comma-separated `allowed-labels` input into a strictly bounded label map.
- * Never allows protected governance, lane, or status labels even if requested.
+ * Never allows protected governance or status labels even if requested.
  */
 export function resolveAllowedLabelMap(
   allowedLabelsCsv?: string,

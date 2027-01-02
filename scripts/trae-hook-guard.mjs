@@ -43,10 +43,10 @@ export const DEFAULT_HUMAN_GATE_LABELS = Object.freeze([
 
 export const DEFAULT_SESSION_START_CONTEXT = [
   '[Qedium Agent Rules / 协作铁律]',
-  '1. Claim lock / 认领锁: Claim an issue with `lane:agent-1..4,status:in-progress` before coding; never push directly to `main`; 1 issue = 1 branch = 1 PR.',
+  '1. Claim lock / 认领锁: Claim an issue with `status:in-progress` before coding; never push directly to `main`; 1 issue = 1 branch = 1 PR.',
   '2. Anti-tamper boundaries / 防篡改红线: Never modify `.github/workflows/**`, `.trae/hooks.json`, `AGENTS.md`, or protected gate scripts without maintainer approval; never write root `TODO.md`.',
   '3. Bilingual PR format / 双语 PR 门禁: Conventional Commits English title; `<details><summary>简体中文</summary>...</details>` BEFORE `## Summary`; `## Verification` with `- [x]` checkboxes.',
-  '4. Stop discipline / 释放槽位: Once PR is OPEN, CI is green, and working tree is clean & pushed, stop immediately to release the lane slot. For human-gated PRs (`review:deep`, `impact:tcb`, `human:architecture`, `needs-human-review`), hand off immediately and claim the next `agent:ready` issue instead of waiting for human merge.',
+  '4. Stop discipline / 释放槽位: Once PR is OPEN, CI is green, and working tree is clean & pushed, stop immediately to hand off and move to the next task. For human-gated PRs (`review:deep`, `impact:tcb`, `human:architecture`, `needs-human-review`), hand off immediately and claim the next `agent:ready` issue instead of waiting for human merge.',
 ].join('\n');
 
 export const DEFAULT_CONFIG = Object.freeze({
@@ -308,7 +308,7 @@ export const evaluateHumanGateHandoff = (labels, options = {}) => {
     handoff: true,
     matchedLabels,
     nextAction: 'release_slot_and_claim_next',
-    message: `[Trae Hook] ${prRef} 已标记人工审批门禁（${labelList}），已触发非阻塞交接：请立即释放当前槽位并认领下一个 \`agent:ready\` Issue，切勿空等人工合并。(Non-blocking handoff: release this lane slot now and claim the next \`agent:ready\` issue instead of waiting for human merge.)`,
+    message: `[Trae Hook] ${prRef} 已标记人工审批门禁（${labelList}），已触发非阻塞交接：请立即交接当前任务并认领下一个 \`agent:ready\` Issue，切勿空等人工合并。(Non-blocking handoff: move on now and claim the next \`agent:ready\` issue instead of waiting for human merge.)`,
   };
 };
 

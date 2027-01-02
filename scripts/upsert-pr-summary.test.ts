@@ -132,7 +132,7 @@ describe('validation, allowlist, and exclusive-prefix helpers', () => {
     expect(MANAGED_PR_LABELS.has('review:deep')).toBe(true);
     expect(MANAGED_PR_LABELS.has('impact:runtime')).toBe(true);
     expect(MANAGED_PR_LABELS.has('human:architecture')).toBe(false);
-    expect(MANAGED_PR_LABELS.has('lane:agent-1')).toBe(false);
+    expect(MANAGED_PR_LABELS.has('status:in-progress')).toBe(false);
 
     const extracted = extractAllowlistedReportLabels({
       labels: {
@@ -141,7 +141,7 @@ describe('validation, allowlist, and exclusive-prefix helpers', () => {
           'review:deep',
           'impact:tcb',
           'human:architecture',
-          'lane:agent-1',
+          'status:in-progress',
           'arbitrary:label',
         ],
       },
@@ -151,7 +151,7 @@ describe('validation, allowlist, and exclusive-prefix helpers', () => {
 
   it('computes managed label diffs without removing unmanaged labels', () => {
     const diff = computeManagedLabelDiff(
-      new Set(['review:fast', 'impact:curriculum', 'human:fast-track', 'lane:agent-2']),
+      new Set(['review:fast', 'impact:curriculum', 'human:fast-track', 'status:in-progress']),
       ['review:deep', 'impact:runtime'],
     );
     expect(diff.toAdd).toEqual(['impact:runtime', 'review:deep']);
